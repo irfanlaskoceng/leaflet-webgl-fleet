@@ -1,0 +1,31 @@
+# Dependencies (reinstall with `npm install`)
+node_modules/
+
+# Build output (regenerate with `npm run build`)
+dist/
+dist-ssr/
+
+# Phase development notes (kept locally, not published)
+PHASE*-NOTES.md
+
+# Local tooling / editor
+.claude/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.sw?
+.DS_Store
+Thumbs.db
+
+# Environment files (may contain secrets)
+.env
+.env.*
+!.env.example
+
+# Logs and caches
+*.log
+npm-debug.log*
+.vite/
+coverage/
+*.local
