@@ -1,8 +1,10 @@
 <script setup>
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { markRaw, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
 import L from 'leaflet'
 import { WebGLLayer } from './webgl/WebGLLayer.js'
 import { createGpsJumpSimulator } from './sim/gpsJump.js'
+import PlaybackPanel from './components/PlaybackPanel.vue'
+import { dateFormat, fmtTime } from './components/playbackText.js'
 
 const status = ref('Inisialisasi WebGL...')
 const markerCount = ref(0)
@@ -19,6 +21,7 @@ const LABEL_MIN_ZOOM_CHOICES = Array.from({ length: 19 }, (_, i) => i + 1)
 const labelMinZoom = ref(15)
 const isDev = import.meta.env.DEV
 const following = ref(null)
+const zoom = ref(null) // current map zoom, shown in the stats panel
 let map
 let layer
 let timer
@@ -44,7 +47,16 @@ function createVehiclePopup(marker) {
   const subtitle = el('div', 'vehicle-popup__subtitle')
   const rows = el('dl', 'vehicle-popup__rows')
   const fields = {}
-  for (const [key, label] of [['heading', 'Heading'], ['position', 'Posisi'], ['type', 'Jenis']]) {
+  // In playback the popup also shows the replayed state; the live-demo trail
+  // (Riwayat) does not apply there, the route is already on the map.
+  const playback = playbackMode.value
+  const fieldList = playback
+    ? [
+        ['status', 'Status'], ['speed', 'Kecepatan'], ['time', 'Waktu data'], ['fixes', 'Titik GPS'],
+        ['heading', 'Heading'], ['position', 'Posisi'], ['type', 'Jenis'],
+      ]
+    : [['heading', 'Heading'], ['position', 'Posisi'], ['type', 'Jenis']]
+  for (const [key, label] of fieldList) {
     rows.append(el('dt', null, label))
     fields[key] = rows.appendChild(el('dd'))
   }
@@ -61,7 +73,11 @@ function createVehiclePopup(marker) {
   const detailButton = el('button', 'vehicle-popup__secondary', 'Detail')
   detailButton.type = 'button'
   detailButton.addEventListener('click', () => openDetail(popupEls.id))
-  actions.append(historyButton, detailButton)
+  if (playback) {
+    detailButton.style.gridColumn = '1 / -1' // the only action: full width
+    actions.append(detailButton)
+  }
+  else actions.append(historyButton, detailButton)
   const note = el('div', 'vehicle-popup__note')
   root.append(title, subtitle, rows, followButton, actions, note)
   popupEls = { id: marker.id, title, subtitle, fields, followButton, historyButton, note }
@@ -73,11 +89,34 @@ function updateVehiclePopup(marker) {
   if (!popupEls || popupEls.id !== marker.id) return
   popupEls.title.textContent = marker.name ?? marker.id
   popupEls.subtitle.textContent = marker.name ? marker.id : ''
-  popupEls.fields.heading.textContent = `${Math.round(marker.heading)}°`
+  popupEls.fields.heading.textContent = `${marker.heading.toFixed(1)}°`
   popupEls.fields.position.textContent = `${marker.lat.toFixed(5)}, ${marker.lng.toFixed(5)}`
   popupEls.fields.type.textContent = vehicleType(marker)
+  if (popupEls.fields.status) {
+    const info = playbackInfo(marker.id)
+    popupEls.fields.status.textContent = info?.stateText ?? '—'
+    popupEls.fields.speed.textContent = speedText(info)
+    popupEls.fields.time.textContent = info ? `${fmtTime(info.time)} WIB` : '—'
+    popupEls.fields.fixes.textContent = fixesText(info)
+  }
   syncFollowButton()
   syncHistoryButton()
+}
+
+// Replayed state of a playback vehicle (null outside playback).
+function playbackInfo(id) {
+  return playbackMode.value ? playbackPanel.value?.vehicleInfo(id) ?? null : null
+}
+
+// "passed / total" GPS fixes in the playback range (known once the vehicle's route has loaded).
+function fixesText(info) {
+  if (!info) return '—'
+  if (!info.fixes) return 'memuat…'
+  return `${info.fixes.passed.toLocaleString('id-ID')} / ${info.fixes.total.toLocaleString('id-ID')} dilewati`
+}
+
+function speedText(info) {
+  return info?.speed != null && (info.state === 'moving' || info.state === 'stopped') ? `${info.speed.toFixed(0)} km/jam` : '—'
 }
 
 function vehicleType(marker) {
@@ -163,10 +202,29 @@ function refreshDetail() {
     return
   }
   const h = historyById.get(detailId)
+  const info = playbackInfo(m.id)
+  // Playback: the replayed state instead of the live demo's update/trail/GPS-jump rows.
+  const stateRows = playbackMode.value
+    ? [
+        ['Status', info?.stateText ?? '—'],
+        ['Kecepatan', speedText(info)],
+        ['Waktu data', info ? `${fmtTime(info.time)} WIB, ${dateFormat.format(info.time)}` : '—'],
+        ['Titik GPS (rentang)', info?.fixes ? info.fixes.total.toLocaleString('id-ID') : fixesText(info)],
+        ['Sudah dilewati', info?.fixes ? info.fixes.passed.toLocaleString('id-ID') : '—'],
+      ]
+    : []
+  const liveRows = playbackMode.value
+    ? []
+    : [
+        ['Update terakhir', h ? new Date(h.updatedAt).toLocaleTimeString() : 'belum ada'],
+        ['Titik riwayat', String(h?.points.length ?? 0)],
+        ['GPS jump', gps.isJumping(m.id) ? 'sedang terjadi' : 'tidak'],
+      ]
   detail.value = {
     title: m.name ?? m.id,
     rows: [
       ['ID', m.id],
+      ...stateRows,
       ['Nama', m.name ?? '—'],
       ['Jenis', vehicleType(m)],
       ['Posisi', `${m.lat.toFixed(6)}, ${m.lng.toFixed(6)}`],
@@ -175,9 +233,7 @@ function refreshDetail() {
       ['Ukuran', `${m.size[0]} × ${m.size[1]} px`],
       ['Warna', m.color.map((v) => v.toFixed(2)).join(', ')],
       ['Label', m.label === false ? 'disembunyikan' : (m.label ?? m.name ?? m.id)],
-      ['Update terakhir', h ? new Date(h.updatedAt).toLocaleTimeString() : 'belum ada'],
-      ['Titik riwayat', String(h?.points.length ?? 0)],
-      ['GPS jump', gps.isJumping(m.id) ? 'sedang terjadi' : 'tidak'],
+      ...liveRows,
     ],
     following: layer.getFollowing() === m.id,
   }
@@ -233,6 +289,45 @@ function resetVehicles() {
   resetTruth()
   movingDemo = []
   syncStatus()
+}
+
+// ---- playback mode: replays history instead of the live simulation ----
+const playbackMode = ref(false)
+const mapLayer = shallowRef(null) // { map, layer } for the playback panel (not deep-reactive)
+const playbackPanel = ref(null)
+// Status/speed/time change even when the marker does not (e.g. a vehicle that
+// stops), so the popup and detail are refreshed on a timer during playback.
+const PLAYBACK_INFO_MS = 250
+let playbackInfoTimer = null
+
+function refreshPlaybackInfo() {
+  refreshDetail()
+  if (popupEls) {
+    const m = layer.getMarker(popupEls.id)
+    if (m) updateVehiclePopup(m)
+  }
+}
+
+function enterPlayback() {
+  clearInterval(timer)
+  timer = null
+  layer.closeMarkerPopup()
+  layer.unfollow()
+  hideHistory()
+  closeDetail()
+  if (gpsJumpOn.value) toggleGpsJump()
+  playbackMode.value = true
+  playbackInfoTimer = window.setInterval(refreshPlaybackInfo, PLAYBACK_INFO_MS)
+}
+
+function exitPlayback() {
+  clearInterval(playbackInfoTimer)
+  playbackInfoTimer = null
+  layer.closeMarkerPopup()
+  closeDetail()
+  playbackMode.value = false
+  resetVehicles()
+  timer = window.setInterval(moveVehicles, 80)
 }
 
 function switchDemoIcon() {
@@ -397,6 +492,8 @@ function moveVehicles() {
 
 onMounted(() => {
   map = L.map('map').setView([-6.2146, 106.8451], 12)
+  zoom.value = map.getZoom()
+  map.on('zoomend', () => { zoom.value = map.getZoom() })
   // Below overlayPane (z-index 400, where the WebGL canvas lives): trails stay under the vehicles.
   map.createPane('historyPane').style.zIndex = '350'
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -410,7 +507,9 @@ onMounted(() => {
   layer.on('error', ({ error }) => { status.value = `WebGL error: ${error?.message ?? error}` })
   layer.on('textureerror', ({ url }) => { status.value = `Icon gagal dimuat: ${url}` })
   layer.bindMarkerPopup(createVehiclePopup, { update: updateVehiclePopup, minWidth: 190 })
-  layer.on('popupclose', () => { popupEls = null })
+  // Switching to another vehicle closes the previous popup after the new one is
+  // built: only forget the elements of the popup that actually closed.
+  layer.on('popupclose', ({ id }) => { if (popupEls?.id === id) popupEls = null })
   layer.on('followstart followend', () => {
     following.value = layer.getFollowing()
     syncFollowButton()
@@ -419,11 +518,13 @@ onMounted(() => {
   layer.setMarkers(baseVehicles)
   timer = window.setInterval(moveVehicles, 80)
   syncStatus()
+  mapLayer.value = markRaw({ map, layer })
   if (isDev) Object.assign(window, { __map: map, __webglLayer: layer })
 })
 
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
+  if (playbackInfoTimer) clearInterval(playbackInfoTimer)
   if (layer) layer.remove()
   if (map) map.remove()
 })
@@ -435,8 +536,11 @@ onBeforeUnmount(() => {
       <div class="brand">Leaflet WebGL Fleet</div>
       <div class="status">{{ status }}</div>
       <button v-if="following" class="following" @click="layer.unfollow()">Mengikuti {{ following }} · Stop</button>
-      <button class="primary" @click="addManyVehicles">Tambah 5.000 kendaraan</button>
-      <button @click="switchDemoIcon">Ganti icon VH-001</button>
+      <button v-if="!playbackMode" class="primary" @click="enterPlayback">▶ Playback history</button>
+      <template v-if="!playbackMode">
+        <button class="primary" @click="addManyVehicles">Tambah 5.000 kendaraan</button>
+        <button @click="switchDemoIcon">Ganti icon VH-001</button>
+      </template>
       <button @click="toggleLabels">Label: {{ labelsOn ? 'on' : 'off' }}</button>
       <label class="toolbar-select">
         Label mulai zoom
@@ -446,16 +550,19 @@ onBeforeUnmount(() => {
       </label>
       <button @click="toggleLabelCollision">Tampil label: {{ labelsTidy ? 'rapi' : 'semua' }}</button>
       <button @click="cycleLabelRotation">Arah label: {{ LABEL_ROTATIONS[labelRotationIndex].text }}</button>
-      <button :class="{ 'gps-on': gpsJumpOn }" @click="toggleGpsJump">GPS jump: {{ gpsJumpOn ? 'on' : 'off' }}</button>
-      <button @click="forceFocusJump">Paksa jump VH-001</button>
-      <span v-if="gpsJumpOn" class="gps-info">
-        {{ gpsInfo.spikes }} spike · {{ gpsInfo.holds }} hold · {{ gpsInfo.active }} aktif
-        <template v-if="gpsInfo.last">· terakhir {{ gpsInfo.last.id }} {{ gpsInfo.last.type }} {{ gpsInfo.last.distanceM }} m</template>
-      </span>
-      <button @click="resetVehicles">Reset</button>
+      <template v-if="!playbackMode">
+        <button :class="{ 'gps-on': gpsJumpOn }" @click="toggleGpsJump">GPS jump: {{ gpsJumpOn ? 'on' : 'off' }}</button>
+        <button @click="forceFocusJump">Paksa jump VH-001</button>
+        <span v-if="gpsJumpOn" class="gps-info">
+          {{ gpsInfo.spikes }} spike · {{ gpsInfo.holds }} hold · {{ gpsInfo.active }} aktif
+          <template v-if="gpsInfo.last">· terakhir {{ gpsInfo.last.id }} {{ gpsInfo.last.type }} {{ gpsInfo.last.distanceM }} m</template>
+        </span>
+        <button @click="resetVehicles">Reset</button>
+      </template>
       <button v-if="isDev" @click="simulateContextLoss">Simulasi context loss</button>
-      <button v-if="isDev" :disabled="bench.running" @click="runBench">{{ bench.running ? 'Benchmark berjalan…' : 'Benchmark' }}</button>
+      <button v-if="isDev && !playbackMode" :disabled="bench.running" @click="runBench">{{ bench.running ? 'Benchmark berjalan…' : 'Benchmark' }}</button>
     </header>
+    <PlaybackPanel v-if="playbackMode && mapLayer" ref="playbackPanel" :map="mapLayer.map" :layer="mapLayer.layer" @close="exitPlayback" />
     <div class="stats-panel" aria-live="polite">
       <div><span>Total</span><strong>{{ stats.totalMarkers.toLocaleString() }}</strong></div>
       <div><span>Di GPU</span><strong>{{ stats.residentMarkers.toLocaleString() }}</strong></div>
@@ -465,6 +572,11 @@ onBeforeUnmount(() => {
       <div><span>Rebuild</span><strong>{{ stats.rebuilds.toLocaleString() }}</strong></div>
       <div><span>Render CPU</span><strong>{{ stats.renderMs.toFixed(2) }} ms</strong></div>
       <div><span>FPS peta</span><strong>{{ stats.fps ? stats.fps.toFixed(1) : '—' }}</strong></div>
+      <div><span>Zoom</span><strong>{{ zoom ?? '—' }}</strong></div>
+      <div>
+        <span>Label di zoom ini</span>
+        <strong>{{ !labelsOn ? 'off' : zoom >= labelMinZoom ? 'tampil' : `mulai ${labelMinZoom}` }}</strong>
+      </div>
     </div>
     <div id="map" aria-label="Peta kendaraan WebGL"></div>
     <aside v-if="detail" class="detail-panel" aria-label="Detail kendaraan">
@@ -479,10 +591,14 @@ onBeforeUnmount(() => {
         </template>
       </dl>
       <div class="detail-panel__actions">
-        <button type="button" @click="detail.following ? layer.unfollow() : layer.follow(detailId)">
+        <button
+          type="button"
+          :style="playbackMode ? { gridColumn: '1 / -1' } : null"
+          @click="detail.following ? layer.unfollow() : layer.follow(detailId)"
+        >
           {{ detail.following ? 'Berhenti mengikuti' : 'Ikuti' }}
         </button>
-        <button type="button" @click="toggleHistory(detailId)">{{ historyId === detailId ? 'Sembunyikan riwayat' : 'Riwayat' }}</button>
+        <button v-if="!playbackMode" type="button" @click="toggleHistory(detailId)">{{ historyId === detailId ? 'Sembunyikan riwayat' : 'Riwayat' }}</button>
       </div>
     </aside>
     <section v-if="bench.visible" class="bench-panel" aria-live="polite">

@@ -1,7 +1,8 @@
 import {
-  LABEL_FRAGMENT_SHADER, LABEL_VERTEX_SHADER, VEHICLE_FRAGMENT_SHADER, VEHICLE_VERTEX_SHADER,
+  LABEL_FRAGMENT_SHADER, LABEL_VERTEX_SHADER, ROUTE_FRAGMENT_SHADER, ROUTE_VERTEX_SHADER,
+  VEHICLE_FRAGMENT_SHADER, VEHICLE_VERTEX_SHADER,
 } from './shaders.js'
-import { LABEL_STRIDE, SPRITE_DYNAMIC_STRIDE, SPRITE_STATIC_STRIDE } from './InstanceBuffer.js'
+import { LABEL_STRIDE, ROUTE_STRIDE, SPRITE_DYNAMIC_STRIDE, SPRITE_STATIC_STRIDE } from './InstanceBuffer.js'
 
 // One GPU buffer per stream (matching InstanceBuffer streams).
 // Per-instance attributes: [name, components, float offset within the stream].
@@ -24,6 +25,20 @@ const PASS_SPECS = {
       },
     ],
   },
+  routes: {
+    vertex: ROUTE_VERTEX_SHADER,
+    fragment: ROUTE_FRAGMENT_SHADER,
+    textured: false,
+    extraUniforms: ['u_worldScale', 'u_width', 'u_selected', 'u_onlyVehicle', 'u_time', 'u_dimOthers', 'u_aa', 'u_hideFuture', 'u_arrows', 'u_arrowSize', 'u_arrowMinPx', 'u_arrowShape', 'u_futureAlpha'],
+    streams: [
+      {
+        stride: ROUTE_STRIDE,
+        attribs: [['a_p0', 2, 0], ['a_p1', 2, 2], ['a_t', 2, 4], ['a_dist', 2, 6], ['a_vehicle', 1, 8]],
+      },
+    ],
+  },
+  // Same program, own buffer: the selected vehicle's route only (small, uploaded on selection).
+  get routeSelection() { return this.routes },
 }
 
 function compileShader(gl, type, source) {
@@ -154,10 +169,13 @@ export class WebGLContext {
     })
     const pass = {
       program, vao, streams,
+      textured: spec.textured !== false,
       uniforms: {
         resolution: uniform('u_resolution'), offset: uniform('u_offset'), scale: uniform('u_scale'),
         dpr: uniform('u_dpr'), texture: uniform('u_texture'),
       },
+      // Pass-specific float uniforms, set from view.uniforms[name].
+      extraUniforms: (spec.extraUniforms ?? []).map((name) => [name, uniform(name)]),
     }
 
     gl.bindVertexArray(vao)
@@ -220,8 +238,9 @@ export class WebGLContext {
     this.gl.clear(this.gl.COLOR_BUFFER_BIT)
   }
 
-  // batches: [{ texture, start, count }] referencing the pass's instance buffer.
-  // view: { width, height, offsetX, offsetY, scale, dpr }. Returns draw calls made.
+  // batches: [{ texture, start, count }] referencing the pass's instance buffer
+  // (texture is ignored for untextured passes such as routes).
+  // view: { width, height, offsetX, offsetY, scale, dpr, uniforms?, texture? }. Returns draw calls made.
   drawPass(passName, batches, view) {
     if (!batches.length) return 0
     const gl = this.gl
@@ -230,15 +249,23 @@ export class WebGLContext {
     gl.useProgram(pass.program)
     gl.uniform2f(u.resolution, view.width, view.height)
     gl.uniform2f(u.offset, view.offsetX, view.offsetY)
-    gl.uniform1f(u.scale, view.scale)
+    if (u.scale) gl.uniform1f(u.scale, view.scale)
     if (u.dpr) gl.uniform1f(u.dpr, view.dpr)
-    gl.uniform1i(u.texture, 0)
-    gl.activeTexture(gl.TEXTURE0)
+    for (const [name, location] of pass.extraUniforms) {
+      if (location && view.uniforms?.[name] !== undefined) gl.uniform1f(location, view.uniforms[name])
+    }
+    if (pass.textured || view.texture) {
+      gl.uniform1i(u.texture, 0)
+      gl.activeTexture(gl.TEXTURE0)
+    }
+    // An untextured pass may still sample one texture for the whole draw (e.g.
+    // route direction markers drawn from an image).
+    if (!pass.textured && view.texture) gl.bindTexture(gl.TEXTURE_2D, view.texture)
     gl.bindVertexArray(pass.vao)
 
     let drawCalls = 0
     for (const batch of batches) {
-      if (!batch.count || !batch.texture) continue
+      if (!batch.count || (pass.textured && !batch.texture)) continue
       // WebGL2 has no baseInstance, so point the instance attributes at the batch.
       for (const stream of pass.streams) {
         gl.bindBuffer(gl.ARRAY_BUFFER, stream.buffer)
@@ -247,7 +274,7 @@ export class WebGLContext {
           gl.vertexAttribPointer(location, size, gl.FLOAT, false, stream.strideBytes, base + offset)
         }
       }
-      gl.bindTexture(gl.TEXTURE_2D, batch.texture)
+      if (pass.textured) gl.bindTexture(gl.TEXTURE_2D, batch.texture)
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, batch.count)
       drawCalls++
     }

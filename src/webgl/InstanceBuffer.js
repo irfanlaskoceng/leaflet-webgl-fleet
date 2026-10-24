@@ -18,6 +18,11 @@ export const SPRITE_STATIC_STRIDE = 8
 // (CSS px), 4-5 size (CSS px), 6-9 atlas uv rect (u0, v0, u1, v1), 10 rotation (deg).
 export const LABEL_STRIDE = 11
 
+// Route segment layout (floats), produced by playback/routeBuilder.js:
+// 0-3 start/end point (world, relative to an origin), 4-5 start/end time (s),
+// 6-7 cumulative distance at start/end (world units), 8 vehicle index.
+export const ROUTE_STRIDE = 9
+
 // Dirty slots closer than this are uploaded as one range: one bigger
 // bufferSubData is cheaper than many tiny calls.
 const MERGE_GAP = 32

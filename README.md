@@ -225,6 +225,138 @@ Prinsip utamanya: posisi diproyeksikan di GPU, setiap kendaraan punya slot tetap
 yang masuk area), data dinamis (posisi/heading) dipisah dari data statis (ukuran/warna), dan label dirender sekali ke
 atlas lalu dipakai ulang.
 
+## Playback history (prototipe)
+
+Memutar ulang history banyak kendaraan sekaligus dengan satu master clock. Saat ini datanya berasal dari sumber
+sintetis (`src/playback/syntheticSource.js`) yang meniru API history backend: 1 fix per detik, berhenti berkala,
+gap sinyal, dan noise GPS ±3 m yang bergeser perlahan seperti receiver sungguhan (berubah tiap ±20 detik, plus
+sedikit jitter per fix). Heading yang dilaporkan adalah arah gerak titik terukur itu (plus noise ±0,8°), jadi di
+jalan lurus pun heading berubah sedikit mengikuti posisinya. Setiap kendaraan menyusuri jalan acak pada grid jalan (blok 120 m, belok 90° di
+persimpangan dengan radius ±9 m, sesekali putar balik), jadi heading berubah seperti data nyata. Grid ini sintetis:
+tidak mengikuti jalan OSM di peta.
+
+```js
+import { PlaybackEngine } from './playback/PlaybackEngine.js'
+
+const engine = new PlaybackEngine({ layer, source, vehicles, start, end })
+engine.start()        // memasang kendaraan di layer dan menjalankan loop frame
+engine.play()         // juga: pause(), toggle(), stop(), seek(time), setSpeed(10)
+engine.inspect(index) // { state, lat, lng, heading, speed } kendaraan pada waktu playback
+engine.destroy()
+```
+
+Cara kerjanya:
+
+- **Master clock**: waktu maju sebesar waktu nyata × kecepatan, jadi playback berjalan sama cepat di FPS berapa pun.
+  Waktu saat tab tersembunyi tidak ikut diputar.
+- **Data kolom (typed array)** per chunk waktu: ±20 byte per titik (1 juta titik ≈ 20 MB), tanpa parsing JSON.
+  Setiap chunk juga membawa *fix terakhir sebelum chunk dimulai* per kendaraan, jadi gap panjang tetap tertangani.
+- **Pemuatan bertahap**: chunk di sekitar waktu playback dimuat lebih dulu, lookahead bertambah sesuai kecepatan,
+  request yang tidak relevan setelah seek dibatalkan, dan anggaran memori (default 256 MB) dijaga dengan LRU.
+- **Interpolasi**: cursor per kendaraan (binary search hanya saat seek), heading lewat busur terpendek,
+  posisi dikunci saat kendaraan berhenti (tanpa getaran GPS), dan gap ditampilkan redup di posisi terakhir yang
+  diketahui, bukan ditebak sebagai garis lurus.
+- **Web Worker**: chunk dibangun/di-decode di worker, sehingga peta tidak tersendat saat data baru datang.
+
+Status kendaraan: `moving`, `stopped`, `gap` (redup), `ended` (redup), `hidden` (belum ada data), `loading`.
+
+**Jumlah titik GPS per kendaraan.** Data sintetis berisi 1 fix per detik, jadi rentang 1/2/6 jam berisi paling
+banyak 3.600/7.200/21.600 titik per kendaraan. Gap sinyal mengurangi ±8% (contoh 6 jam: 17.760–21.051, rata-rata
+±19.800), dan ±19% titik tercatat saat kendaraan berhenti. Di demo, popup dan Detail kendaraan yang diklik
+menampilkan *titik dilewati / total titik dalam rentang* (`engine.fixProgress(index)`, tersedia setelah rutenya
+dimuat). "Titik di memori" di panel adalah total semua kendaraan yang sedang dimuat, bukan per kendaraan.
+
+**Kebutuhan memori.** Satu titik ±20 byte (data kolom), jadi:
+
+| Rentang | Titik per kendaraan (±) | 1 kendaraan | 1.000 kendaraan | 10.000 kendaraan |
+| --- | --- | --- | --- | --- |
+| 1 jam | 3.300 | ±66 KB | ±66 MB | ±660 MB |
+| 2 jam | 6.600 | ±130 KB | ±130 MB | ±1,3 GB |
+| 6 jam | 19.800 | ±0,4 MB | ±0,4 GB | ±4 GB |
+
+Karena itu history **tidak pernah dimuat sekaligus**: hanya potongan waktu (chunk) di sekitar posisi playback yang
+ada di memori, dengan batas default 256 MB; chunk lama dibuang otomatis (LRU) dan dimuat ulang bila slider digeser
+kembali. Rute kendaraan terpilih adalah data terpisah: semua titik dalam rentang (±19.800 untuk 6 jam) disimpan di
+GPU sebagai segmen 36 byte, ±0,7 MB per kendaraan.
+
+Hasil uji pada satu mesin desktop: 10.000 kendaraan diputar dengan interpolasi ±1,2 ms dan apply ±1,2 ms per frame;
+membangun chunk ±500 ribu titik makan ±150–180 ms, yang tanpa worker menjadi frame tersendat, dan dengan worker
+tidak ada lagi main thread yang terblokir.
+
+Untuk backend sungguhan, buat objek `source` dengan bentuk yang sama: `vehicleCount` dan
+`fetchChunk(start, end, signal)` yang mengembalikan data kolom (lihat komentar di `syntheticSource.js`).
+
+### Rute di peta
+
+Demo menampilkan rute **hanya untuk kendaraan yang dipilih**, dengan **data asli**: setiap fix GPS dalam rentang
+playback menjadi titik rute, tanpa penyederhanaan atau sampling. Ujung setiap segmen identik dengan fix yang
+tercatat (diuji di `tests/routes.test.js`).
+
+```js
+await engine.showVehicleRoute(vehicleIndex, { origin: { lat, lng } }) // dibangun di Worker, diunggah ke GPU
+engine.clearVehicleRoute()
+```
+
+- **Lewat / belum lewat** dihitung di shader dari waktu playback: bagian yang sudah dilewati solid, sisanya garis
+  polos transparan, dengan penanda arah di setiap fix GPS. Karena titiknya sama persis dengan data playback, batasnya tepat di posisi kendaraan
+  (terukur ±0,06 cm; dengan penyederhanaan 6 m sebelumnya bisa meleset hingga ±5,7 m).
+- **Gap sinyal** (jeda antar fix > `gapMs`, default 30 detik, sama dengan aturan playback) memutus garis, bukan
+  disambung lurus.
+- **Ringan**: 2 jam data 1 Hz (±6.900 fix) ≈ 240 KB GPU dan dibangun ±11 ms di Worker. Memilih kendaraan lain saat
+  rute sebelumnya masih dibangun membuang hasil yang usang.
+- Pilihan rute di demo: **Kendaraan terpilih** (default) atau **Off**.
+- **Penanda arah** di fix GPS: chevron `›` (default, kecil dan tidak menutupi garis), segitiga, titik, atau **gambar
+  sendiri** (PNG/JPG/WebP/SVG). Warna bentuk bawaan kontras dengan garis di bawahnya: di bagian yang sudah dilewati
+  putih dengan tepi gelap, di bagian yang belum dilewati berwarna kendaraan dengan tepi putih. Gambar dipakai apa
+  adanya dan harus **menghadap ke atas** (seperti ikon kendaraan di heading 0°); layer memutarnya searah perjalanan.
+- **Jarak antar-penanda rata** di layar: penanda selalu diletakkan tepat di fix asli, kira-kira setiap `arrowMinPx`
+  piksel di sepanjang rute. Bila fix lebih renggang dari itu (zoom dekat), setiap fix mendapat penanda; saat zoom
+  jauh atau kendaraan pelan, sebagian fix dilewati agar tidak menumpuk. Atur lewat:
+
+  ```js
+  layer.setRouteOptions({
+    arrows: 'all',          // 'all' | 'future' (hanya yang belum dilewati) | 'none'
+    arrowShape: 'chevron',  // 'chevron' | 'triangle' | 'dot' | 'image'
+    arrowSize: 7,           // px (bentuk bawaan)
+    arrowMinPx: 12,         // jarak antar-penanda di layar; 0 = semua fix
+    arrowIcon: null,        // URL gambar untuk 'image', mis. '/icons/route-arrow.png'
+    arrowIconSize: 14,      // px (gambar); jaraknya minimal arrowIconSize + 4 agar tidak menumpuk
+    futureAlpha: 0.35,      // opasitas garis yang belum dilewati
+  })
+  ```
+
+  Contoh gambar ada di `public/icons/route-arrow.png` (96×96, transparan, menghadap ke atas). Gambar penanda harus
+  berlatar **transparan**; latar putih akan tampil sebagai kotak putih di setiap titik.
+
+#### Kenapa jumlah penanda berubah saat zoom
+
+Penanda berukuran tetap di layar, sedangkan jarak antar-fix di layar berlipat dua setiap naik satu level zoom.
+Contoh: data 1 Hz, kendaraan 51 km/jam (±14 m antar-fix), di Jakarta, penanda gambar (jarak minimal 18 px):
+
+| Zoom | 1 px ≈ | Jarak antar-fix di layar | Fix yang diberi penanda |
+| --- | --- | --- | --- |
+| 12 | 38 m | ±0,4 px (±3 fix per piksel) | ±1 dari 49 |
+| 14 | 9,5 m | ±1,5 px | ±1 dari 12 |
+| 16 | 2,4 m | ±6 px | ±1 dari 3 |
+| 17 | 1,2 m | ±12 px | ±2 dari 3 |
+| 18–19 | 0,6–0,3 m | ±24–48 px | semua |
+
+- **Zoom jauh:** seluruh rute muat di layar dan banyak fix bertumpuk di piksel yang sama. Kalau semuanya diberi
+  penanda, hasilnya gumpalan yang menutupi garis, jadi hanya kira-kira satu fix setiap `arrowMinPx` piksel yang
+  diberi penanda (tetap di fix asli).
+- **Zoom dekat:** semakin di-zoom, semakin banyak fix yang ditandai, sampai semuanya mendapat penanda. Penanda di
+  layar justru terlihat makin jarang, karena di antara dua fix memang tidak ada data GPS. Penanda tidak pernah dibuat
+  di posisi tebakan (interpolasi).
+- **Kendaraan berhenti atau sangat pelan:** fix-nya berdekatan (hanya bergeser karena noise GPS), jadi sebagian tetap
+  tidak ditandai bahkan di zoom 19.
+
+Penanda lebih rapat di zoom jauh: kecilkan `arrowMinPx` (dan `arrowIconSize` untuk gambar), dengan risiko penanda
+mulai saling menempel.
+
+API rute seluruh armada yang disederhanakan tetap tersedia untuk keperluan lain (misalnya ringkasan armada):
+`engine.buildRoutes()` dengan Douglas–Peucker sadar waktu (SED, toleransi 6 m), piramida LOD 6/24/96/384 m, tile
+spasial, dan anggaran segmen per frame. Demo sengaja tidak memakainya karena mengorbankan akurasi.
+
 ## Sebelum produksi
 
 - **WebGL 2 wajib.** Belum ada fallback: di browser tanpa WebGL 2 layer memicu `error` dan kendaraan tidak tampil.
@@ -240,7 +372,8 @@ atlas lalu dipakai ulang.
 
 Aplikasi demo (`src/App.vue`) menyediakan: tambah 5.000 kendaraan, ganti icon, pengaturan label (on/off, mulai zoom
 1–19, rapi/semua, arah), simulasi GPS jump, simulasi context loss, popup dengan tombol Ikuti/Riwayat/Detail, panel
-detail, jejak riwayat, dan benchmark (mode dev).
+detail, jejak riwayat, benchmark (mode dev), dan **Playback history** (play/pause/stop, slider waktu, kecepatan
+1×–300×, 1–10.000 kendaraan, rentang 1–6 jam, inspector kendaraan, follow, dan diagnostics).
 
 ## Struktur proyek
 
@@ -260,6 +393,16 @@ src/
     picking.js          hit-test klik
     LabelAtlas.js, ShelfPacker.js, declutter.js, labelLayout.js   label
     svgIcon.js          rasterisasi SVG
+  components/PlaybackPanel.vue   UI playback (demo)
+  playback/
+    PlaybackEngine.js   master clock + history + render ke WebGLLayer
+    clock.js            clock playback
+    historyStore.js     chunk typed array, prefetch, cache, interpolasi
+    interpolate.js      binary search, interpolasi heading, gap/stop
+    syntheticSource.js  data history sintetis (pengganti API backend)
+    workerSource.js, syntheticWorker.js   pembuatan chunk dan rute di Web Worker
+    routeBuilder.js     rute: data asli per kendaraan, gap, LOD, tile spasial
+    routeSimplify.js    penyederhanaan rute sadar waktu (SED)
   sim/gpsJump.js        simulator GPS jump (demo)
   bench/benchmark.js    benchmark (dimuat hanya di mode dev)
 tests/                  unit test Vitest

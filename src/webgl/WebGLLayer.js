@@ -1,6 +1,6 @@
 import L from 'leaflet'
 import { WebGLContext } from './WebGLContext.js'
-import { InstanceBuffer, LABEL_STRIDE } from './InstanceBuffer.js'
+import { InstanceBuffer, LABEL_STRIDE, ROUTE_STRIDE } from './InstanceBuffer.js'
 import { SpatialGrid } from './SpatialGrid.js'
 import { LabelAtlas } from './LabelAtlas.js'
 import { declutter } from './declutter.js'
@@ -11,6 +11,7 @@ import { mercatorWorld } from './projection.js'
 import { isSvgUrl, rasterizeSvg } from './svgIcon.js'
 
 const LABEL_STYLE_KEYS = ['labelFont', 'labelColor', 'labelHaloColor', 'labelHaloWidth']
+const ARROW_SHAPES = { chevron: 0, triangle: 1, dot: 2, image: 3 } // route direction markers (u_arrowShape)
 
 function assertLabelRotation(mode) {
   if (!LABEL_ROTATION_MODES.includes(mode)) {
@@ -154,6 +155,14 @@ export class WebGLLayer extends L.Layer {
     this._followId = null
     this._followDirty = false
     this._followPanning = false
+    // Routes (see setRoutes)
+    this._routes = null
+    this._routeTime = 0
+    this._routeOptions = {
+      visible: true, mode: 'all', selected: -1, width: 3, dimOthers: 0.35, maxSegments: 400000, densitySegments: 60000, fillBudget: 12000000,
+      futureAlpha: 0.35, arrows: 'all', arrowShape: 'chevron', arrowSize: 7, arrowMinPx: 12,
+      arrowIcon: null, arrowIconSize: 14,
+    }
     this._onContextLost = this._onContextLost.bind(this)
     this._onContextRestored = this._onContextRestored.bind(this)
     this._onFontsLoaded = this._onFontsLoaded.bind(this)
@@ -182,6 +191,236 @@ export class WebGLLayer extends L.Layer {
     if (LABEL_STYLE_KEYS.some((k) => k in options)) this._atlas.setStyle(this._labelStyle())
     this._invalidate()
     return this
+  }
+
+  // ---- routes ------------------------------------------------------------
+
+  // Shows route segments built by playback/routeBuilder.js:
+  // { segments, levels: [{ toleranceM, base, count, tiles: { start, count, bounds } }], origin, start }.
+  // Uploaded to the GPU once; pan, zoom and playback time only change uniforms.
+  // Each frame draws only the visible tiles of one level of detail, chosen so
+  // the simplification stays under ~2 px and the drawn segments stay within
+  // routeMaxSegments. Coordinates are Web Mercator world units (EPSG:3857 only).
+  setRoutes(routes) {
+    this._routes = { ...routes, count: routes.segments.length / ROUTE_STRIDE, uploaded: false }
+    this._routeDraw = { level: 0, segments: 0, drawCalls: 0 }
+    this._scheduleRender()
+    return this
+  }
+
+  clearRoutes() {
+    this._routes = null
+    this._scheduleRender()
+    return this
+  }
+
+  // Playback time (ms): segments before it are drawn as traveled, after it as not yet traveled.
+  setRouteTime(time) {
+    if (!this._routes) return this
+    const seconds = (time - this._routes.start) / 1000
+    if (seconds !== this._routeTime) {
+      this._routeTime = seconds
+      this._scheduleRender()
+    }
+    return this
+  }
+
+  // { visible, mode: 'all' | 'selected', selected: vehicle index or -1, width (px),
+  //   dimOthers (0-1), maxSegments (per frame), densitySegments (lines thin out above this),
+  //   fillBudget (estimated device px per frame before the dense style kicks in),
+  //   futureAlpha (opacity of the not-yet-traveled line),
+  //   arrows: 'future' | 'all' | 'none' (direction marker at every fix),
+  //   arrowShape: 'chevron' | 'triangle' | 'dot' | 'image', arrowSize (px),
+  //   arrowIcon (PNG/JPG/WebP/SVG URL for 'image', pointing up like a vehicle icon), arrowIconSize (px),
+  //   arrowMinPx (minimum on-screen spacing: markers sit on real fixes, about this far apart; every
+  //   fix gets one once fixes are farther apart than this) }
+  setRouteOptions(options = {}) {
+    if (options.mode && !['all', 'selected'].includes(options.mode)) {
+      throw new RangeError("Mode rute harus 'all' atau 'selected'.")
+    }
+    if (options.arrows && !['future', 'all', 'none'].includes(options.arrows)) {
+      throw new RangeError("Opsi arrows harus 'future', 'all', atau 'none'.")
+    }
+    if (options.arrowShape && !(options.arrowShape in ARROW_SHAPES)) {
+      throw new RangeError("Opsi arrowShape harus 'chevron', 'triangle', 'dot', atau 'image'.")
+    }
+    const shape = options.arrowShape ?? this._routeOptions.arrowShape
+    const icon = options.arrowIcon !== undefined ? options.arrowIcon : this._routeOptions.arrowIcon
+    if (shape === 'image' && (typeof icon !== 'string' || !icon)) {
+      throw new TypeError("arrowShape 'image' membutuhkan arrowIcon (URL gambar).")
+    }
+    if (shape === 'image') this._ensureTexture(icon) // start loading now
+    Object.assign(this._routeOptions, options)
+    this._scheduleRender()
+    return this
+  }
+
+  getRouteStats() {
+    const r = this._routes
+    if (!r) return null
+    return {
+      segments: r.count,
+      bytes: r.segments.byteLength,
+      levels: r.levels.length,
+      ...this._routeDraw, // what the last frame drew: level, segments, drawCalls
+    }
+  }
+
+  // Viewport in route coordinates (world units relative to the route origin),
+  // padded by `padWorld`.
+  _routeViewport(padWorld) {
+    const map = this._map
+    const size = map.getSize()
+    const origin = mercatorWorld(this._routes.origin.lat, this._routes.origin.lng, { wx: 0, wy: 0 })
+    const tl = map.containerPointToLatLng([0, 0])
+    const br = map.containerPointToLatLng([size.x, size.y])
+    const a = mercatorWorld(tl.lat, tl.lng, { wx: 0, wy: 0 })
+    const b = mercatorWorld(br.lat, br.lng, { wx: 0, wy: 0 })
+    return {
+      minX: Math.min(a.wx, b.wx) - origin.wx - padWorld,
+      maxX: Math.max(a.wx, b.wx) - origin.wx + padWorld,
+      minY: Math.min(a.wy, b.wy) - origin.wy - padWorld,
+      maxY: Math.max(a.wy, b.wy) - origin.wy + padWorld,
+    }
+  }
+
+  // Visible tiles of a level, merged into contiguous draw ranges.
+  _visibleRouteBatches(level, view) {
+    const { start, count, bounds } = level.tiles
+    const batches = []
+    let segments = 0
+    for (let t = 0; t < start.length; t++) {
+      const k = t * 4
+      if (bounds[k] > view.maxX || bounds[k + 2] < view.minX || bounds[k + 1] > view.maxY || bounds[k + 3] < view.minY) continue
+      const first = level.base + start[t]
+      const last = batches[batches.length - 1]
+      if (last && last.start + last.count === first) last.count += count[t]
+      else batches.push({ start: first, count: count[t] })
+      segments += count[t]
+    }
+    return { batches, segments }
+  }
+
+  // The selected vehicle's finest-level segments, copied into their own small
+  // GPU buffer, so 'selected' mode draws a few thousand segments instead of
+  // filtering a whole level on the GPU.
+  _selectedRouteSegments() {
+    const r = this._routes
+    const v = this._routeOptions.selected
+    if (r.selection?.vehicle === v) return r.selection
+    const level = r.levels[0]
+    const src = r.segments
+    let n = 0
+    for (let i = 0; i < level.count; i++) if (src[(level.base + i) * ROUTE_STRIDE + 8] === v) n++
+    const data = new Float32Array(Math.max(1, n) * ROUTE_STRIDE)
+    let j = 0
+    for (let i = 0; i < level.count; i++) {
+      const k = (level.base + i) * ROUTE_STRIDE
+      if (src[k + 8] !== v) continue
+      data.set(src.subarray(k, k + ROUTE_STRIDE), j * ROUTE_STRIDE)
+      j++
+    }
+    r.selection = { vehicle: v, data, count: n, uploaded: false }
+    return r.selection
+  }
+
+  _drawRoutes(ctx, size, zoom, dpr) {
+    const r = this._routes
+    const o = this._routeOptions
+    if (!r || !o.visible || !r.count) return 0
+    if (o.mode === 'selected' && !(o.selected >= 0)) return 0
+    const worldScale = this._crs.scale(zoom)
+    // Thinner lines when zoomed out: less overdraw, and detail is small anyway.
+    let width = o.width * Math.min(1, Math.max(0.4, (zoom - 9) / 6))
+    const offset = this._map.latLngToContainerPoint(r.origin)
+    const uniforms = {
+      u_worldScale: worldScale,
+      u_selected: o.selected >= 0 ? o.selected : -1,
+      u_onlyVehicle: -1,
+      u_time: this._routeTime,
+      u_dimOthers: o.dimOthers,
+      u_aa: 1,
+      u_hideFuture: 0,
+      u_futureAlpha: o.futureAlpha,
+      u_arrows: 0,
+      u_arrowSize: o.arrowSize,
+      u_arrowMinPx: Math.max(0.01, o.arrowMinPx), // 0 = a marker on every fix
+      u_arrowShape: ARROW_SHAPES[o.arrowShape],
+    }
+    // Image markers: drawn once the picture has loaded (none until then), at
+    // their own size, and never closer together than that size.
+    let arrowTexture = null
+    if (o.arrowShape === 'image') {
+      arrowTexture = this._ensureTexture(o.arrowIcon).texture
+      uniforms.u_arrowSize = o.arrowIconSize
+      uniforms.u_arrowMinPx = Math.max(o.arrowMinPx, o.arrowIconSize + 4)
+    }
+    const showArrows = o.arrows !== 'none' && (o.arrowShape !== 'image' || !!arrowTexture)
+    const drawView = { width: size.x, height: size.y, offsetX: offset.x, offsetY: offset.y, dpr, uniforms }
+    // Lines first, then the direction markers on top (same instances, second draw).
+    const draw = (pass, batches, arrows) => {
+      let calls = ctx.drawPass(pass, batches, drawView)
+      if (arrows && showArrows) {
+        uniforms.u_arrows = o.arrows === 'all' ? 2 : 1
+        calls += ctx.drawPass(pass, batches, { ...drawView, texture: arrowTexture })
+        uniforms.u_arrows = 0
+      }
+      return calls
+    }
+
+    if (o.mode === 'selected') {
+      const selection = this._selectedRouteSegments()
+      if (!selection.count) return 0
+      if (!selection.uploaded) {
+        ctx.uploadInstances('routeSelection', 0, selection.data, selection.count, [{ start: 0, end: selection.count }])
+        selection.uploaded = true
+      }
+      this._routeDraw = { level: 0, segments: selection.count, drawCalls: 1, dense: false }
+      uniforms.u_width = width
+      return draw('routeSelection', [{ start: 0, count: selection.count }], true)
+    }
+
+    if (!r.uploaded) {
+      ctx.uploadInstances('routes', 0, r.segments, r.count, [{ start: 0, end: r.count }])
+      r.uploaded = true
+    }
+    const view = this._routeViewport((width * 2) / worldScale)
+    // Coarsest level still under ~2 px of error, then coarser while over budget.
+    const metersPerPixel = (40075016.686 * Math.cos(this._map.getCenter().lat * Math.PI / 180)) / worldScale
+    let levelIndex = 0
+    for (let i = 1; i < r.levels.length; i++) if (r.levels[i].toleranceM <= metersPerPixel * 2) levelIndex = i
+    let visible = this._visibleRouteBatches(r.levels[levelIndex], view)
+    while (visible.segments > o.maxSegments && levelIndex + 1 < r.levels.length) {
+      levelIndex++
+      visible = this._visibleRouteBatches(r.levels[levelIndex], view)
+    }
+    if (!visible.batches.length) {
+      this._routeDraw = { level: levelIndex, segments: 0, drawCalls: 0, dense: false }
+      return 0
+    }
+    // A full-resolution route (one vehicle, every fix) is shown as-is: no line
+    // thinning and no dense style, because accuracy is the point of it.
+    const exact = r.stats?.raw === true
+    // Dense views (many routes on screen) are fill-rate bound: thin the lines so
+    // the pixels drawn stay roughly constant.
+    if (!exact) width *= Math.min(1, Math.max(0.35, Math.sqrt(o.densitySegments / visible.segments)))
+    // Estimated device pixels: segments × length on screen × quad width. Over the
+    // budget, switch to a dense style: a thin antialiasing margin and only the
+    // traveled part (the dashed future is unreadable in such a view anyway).
+    const lengthPx = r.levels[levelIndex].avgLength * worldScale
+    const quadWidthPx = width + 2 / dpr
+    const estimate = visible.segments * lengthPx * quadWidthPx * dpr * dpr
+    const dense = !exact && estimate > o.fillBudget
+    if (dense) {
+      uniforms.u_aa = 0.35
+      uniforms.u_hideFuture = 1
+    }
+    this._routeDraw = {
+      level: levelIndex, segments: visible.segments, drawCalls: visible.batches.length,
+      dense, estimatedPixels: Math.round(estimate),
+    }
+    uniforms.u_width = width
+    return draw('routes', visible.batches, !dense)
   }
 
   // ---- picking -----------------------------------------------------------
@@ -493,6 +732,7 @@ export class WebGLLayer extends L.Layer {
     this._resident = null
     this._instances.clear()
     this._labels.clear()
+    if (this._routes) { this._routes.uploaded = false; this._routes.selection = null }
     this._needsRebuild = true
     this._canvas?.remove()
     this._canvas = null
@@ -938,6 +1178,7 @@ export class WebGLLayer extends L.Layer {
     this._atlas.dropTextures()
     this._instances.clear()
     this._labels.clear()
+    if (this._routes) { this._routes.uploaded = false; this._routes.selection = null } // GPU buffers are gone
     this._resident = null
     this._needsRebuild = true
     this.fire('contextlost')
@@ -1119,7 +1360,9 @@ export class WebGLLayer extends L.Layer {
       dpr,
     }
     ctx.clear()
-    let drawCalls = ctx.drawPass('sprites', sprites.batches.map((b) => ({
+    // Routes first, so vehicles and labels are drawn on top of them.
+    let drawCalls = this._drawRoutes(ctx, size, zoom, dpr)
+    drawCalls += ctx.drawPass('sprites', sprites.batches.map((b) => ({
       texture: this._textures.get(b.key)?.texture, start: b.start, count: b.count,
     })), view)
     drawCalls += ctx.drawPass('labels', labels.batches.map((b) => ({
