@@ -95,7 +95,7 @@ uniform float u_selected;
 uniform float u_onlyVehicle; // >= 0: draw only this vehicle's segments
 uniform float u_aa; // antialiasing margin per side, in device px (smaller in dense views)
 uniform float u_dpr;
-// Arrow pass: 0 = lines; 1 = a direction marker at each segment's end fix on the
+// Arrow pass: 0 = lines; 1 = a direction marker at each segment's end point on the
 // not-yet-traveled part only; 2 = on the whole route.
 uniform float u_arrows;
 uniform float u_arrowSize; // marker size, px
@@ -121,9 +121,9 @@ void main() {
   v_vehicle = a_vehicle;
   if (u_arrows > 0.5) {
     if (u_arrows < 1.5 && a_t.y <= u_time) return;
-    // Even spacing on screen: a marker sits on this segment's end fix only when
+    // Even spacing on screen: a marker sits on this segment's end point only when
     // the route's cumulative on-screen distance passes a multiple of
-    // u_arrowMinPx inside the segment. Fixes farther apart than that all get one.
+    // u_arrowMinPx inside the segment. Points farther apart than that all get one.
     if (floor(a_dist.y * u_worldScale / u_arrowMinPx) == floor(a_dist.x * u_worldScale / u_arrowMinPx)) return;
     vec2 half_ = vec2(u_arrowSize * 0.5 + 1.5 + 1.0 / u_dpr); // marker + rim + antialiasing
     vec2 local = (a_corner * 2.0 - 1.0) * half_;

@@ -1,13 +1,13 @@
-// History store: fixes for all playback vehicles, split into fixed time chunks.
+// History store: points for all playback vehicles, split into fixed time chunks.
 //
-// - Columnar typed arrays (see syntheticSource.js): ~24 bytes per fix instead of
+// - Columnar typed arrays (see syntheticSource.js): ~24 bytes per point instead of
 //   100+ for a JS object, no parsing, and transferable to workers later.
 // - Chunks around the playback time are loaded on demand (nearest first, ahead
 //   before behind); requests that fall out of the window are aborted.
 // - A memory budget evicts the least recently used chunks outside the window.
-// - sample() finds the fixes around a time (cursor + binary search) and
+// - sample() finds the points around a time (cursor + binary search) and
 //   interpolates, including across chunk boundaries. Each chunk carries the
-//   last fix before its start per vehicle, so it never needs the chunk before.
+//   last point before its start per vehicle, so it never needs the chunk before.
 import { COORD_SCALE, HEADING_SCALE, SPEED_SCALE } from './syntheticSource.js'
 import { STATE, classifySegment, lerpAngle, seekIndex } from './interpolate.js'
 
@@ -180,13 +180,13 @@ export class HistoryStore {
     this._cursorChunk[v] = k
     this._cursorIndex[v] = i >= a ? i : -1
 
-    // Fix at or before t: in this chunk, or the chunk's "last fix before start"
+    // Point at or before t: in this chunk, or the chunk's "last point before start"
     // (which may be several chunks back when a signal gap spans them).
     let d0 = d
     let i0 = i
     const fromPrevChunk = i < a
     if (fromPrevChunk) {
-      if (Number.isNaN(d.prev.ts[v])) return STATE.HIDDEN // no fix yet
+      if (Number.isNaN(d.prev.ts[v])) return STATE.HIDDEN // no point yet
       d0 = d.prev
       i0 = v
     }
@@ -197,11 +197,11 @@ export class HistoryStore {
     const heading0 = d0.heading[i0] / HEADING_SCALE
     const speed0 = d0.speed[i0] / SPEED_SCALE
 
-    // Fix after t (possibly the first one of the next chunk).
+    // Point after t (possibly the first one of the next chunk).
     let d1 = null
     let i1 = -1
     if (fromPrevChunk) {
-      // t is before this chunk's first fix: the next fix is d.ts[a] (if any).
+      // t is before this chunk's first point: the next point is d.ts[a] (if any).
       if (b > a) { d1 = d; i1 = a }
     } else if (i + 1 < b) {
       d1 = d
@@ -224,7 +224,7 @@ export class HistoryStore {
     }
 
     if (!d1) {
-      // No following fix: past the last fix of the range, or not loaded / a gap.
+      // No following point: past the last point of the range, or not loaded / a gap.
       if (k === this.chunkCount - 1 || t >= this.end) return hold(STATE.ENDED)
       // Silent for longer than the gap threshold: a gap, whatever comes next.
       if (t - t0 > this.options.gapMs) return hold(STATE.GAP)

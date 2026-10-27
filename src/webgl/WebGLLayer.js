@@ -229,11 +229,11 @@ export class WebGLLayer extends L.Layer {
   //   dimOthers (0-1), maxSegments (per frame), densitySegments (lines thin out above this),
   //   fillBudget (estimated device px per frame before the dense style kicks in),
   //   futureAlpha (opacity of the not-yet-traveled line),
-  //   arrows: 'future' | 'all' | 'none' (direction marker at every fix),
+  //   arrows: 'future' | 'all' | 'none' (direction marker at every point),
   //   arrowShape: 'chevron' | 'triangle' | 'dot' | 'image', arrowSize (px),
   //   arrowIcon (PNG/JPG/WebP/SVG URL for 'image', pointing up like a vehicle icon), arrowIconSize (px),
-  //   arrowMinPx (minimum on-screen spacing: markers sit on real fixes, about this far apart; every
-  //   fix gets one once fixes are farther apart than this) }
+  //   arrowMinPx (minimum on-screen spacing: markers sit on real points, about this far apart; every
+  //   point gets one once points are farther apart than this) }
   setRouteOptions(options = {}) {
     if (options.mode && !['all', 'selected'].includes(options.mode)) {
       throw new RangeError("Mode rute harus 'all' atau 'selected'.")
@@ -344,7 +344,7 @@ export class WebGLLayer extends L.Layer {
       u_futureAlpha: o.futureAlpha,
       u_arrows: 0,
       u_arrowSize: o.arrowSize,
-      u_arrowMinPx: Math.max(0.01, o.arrowMinPx), // 0 = a marker on every fix
+      u_arrowMinPx: Math.max(0.01, o.arrowMinPx), // 0 = a marker on every point
       u_arrowShape: ARROW_SHAPES[o.arrowShape],
     }
     // Image markers: drawn once the picture has loaded (none until then), at
@@ -398,7 +398,7 @@ export class WebGLLayer extends L.Layer {
       this._routeDraw = { level: levelIndex, segments: 0, drawCalls: 0, dense: false }
       return 0
     }
-    // A full-resolution route (one vehicle, every fix) is shown as-is: no line
+    // A full-resolution route (one vehicle, every point) is shown as-is: no line
     // thinning and no dense style, because accuracy is the point of it.
     const exact = r.stats?.raw === true
     // Dense views (many routes on screen) are fill-rate bound: thin the lines so

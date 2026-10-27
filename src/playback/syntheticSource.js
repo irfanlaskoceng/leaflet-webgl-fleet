@@ -5,7 +5,7 @@
 // Each vehicle loops along its own route on a shared street grid (straight
 // blocks, 90° turns at intersections with a small turning radius, occasional
 // U-turns) at its own speed, stops at a regular schedule, has periodic signal
-// gaps (no fixes), and small GPS noise.
+// gaps (no points), and small GPS noise.
 //
 // Output is columnar (the format a binary history endpoint should return):
 //   { start, end, vehicleCount, offsets: Uint32Array(n + 1),
@@ -13,7 +13,7 @@
 //     heading: Uint16Array (deg * 100), speed: Uint16Array (km/h * 100),
 //     prev: { ts, lat, lng, heading, speed } }
 // Points of vehicle v are at indices offsets[v] .. offsets[v + 1] - 1, sorted by time.
-// `prev` holds, per vehicle, the last fix before `start` (ts = NaN if none), so a
+// `prev` holds, per vehicle, the last point before `start` (ts = NaN if none), so a
 // chunk can be interpolated on its own even when a signal gap spans earlier chunks.
 
 const METERS_PER_DEG = 111320
@@ -46,7 +46,7 @@ function vehicleParams(seed, v, center) {
     gapPeriodS: 1200 + r(12) * 1200, // a signal gap every 20-40 min
     gapDurationS: 60 + r(13) * 180, // lasting 1-4 min
     gapPhaseS: r(14) * 1200,
-    sampleOffsetMs: Math.floor(r(15) * 1000), // fixes are not aligned across vehicles
+    sampleOffsetMs: Math.floor(r(15) * 1000), // points are not aligned across vehicles
   }
 }
 
@@ -72,8 +72,8 @@ function inGap(p, elapsedS) {
 }
 
 const DRIFT_PERIOD_S = 20 // GPS error drifts to a new random offset every ~20 s
-const JITTER_SHARE = 0.15 // per-fix jitter, as a share of the noise amplitude
-const COURSE_NOISE_DEG = 0.8 // per-fix noise of the reported heading
+const JITTER_SHARE = 0.15 // per-point jitter, as a share of the noise amplitude
+const COURSE_NOISE_DEG = 0.8 // per-point noise of the reported heading
 
 // Smooth GPS drift of vehicle v at time `s` (seconds): random offsets at knots
 // every DRIFT_PERIOD_S, joined by cosine easing (continuous, with velocity).
@@ -269,8 +269,8 @@ export function createSyntheticSource({
   ))
   const pose = { x: 0, y: 0, heading: 0 }
 
-  // The fix of vehicle v with sample number k (or null when it falls in a gap).
-  function fix(v, k) {
+  // The point of vehicle v with sample number k (or null when it falls in a gap).
+  function pointAt(v, k) {
     const p = params[v]
     const t = startTime + p.sampleOffsetMs + k * sampleMs
     const elapsedS = (t - startTime) / 1000
@@ -279,7 +279,7 @@ export function createSyntheticSource({
     roadPose(roads[v], s * p.speedMps, pose)
     const stopped = isStopped(p, elapsedS)
     // GPS error like a real receiver: mostly a slow drift (correlated over tens
-    // of seconds) plus a little per-fix jitter.
+    // of seconds) plus a little per-point jitter.
     const drift = smoothNoise(seed, v, elapsedS, noiseM)
     const jn = (hash01(seed, v, k * 2 + 100) - 0.5) * 2 * noiseM * JITTER_SHARE
     const je = (hash01(seed, v, k * 2 + 101) - 0.5) * 2 * noiseM * JITTER_SHARE
@@ -303,19 +303,19 @@ export function createSyntheticSource({
     }
   }
 
-  // Last fix of vehicle v strictly before time t (walks back over a gap).
-  function lastFixBefore(v, t) {
+  // Last point of vehicle v strictly before time t (walks back over a gap).
+  function lastPointBefore(v, t) {
     const p = params[v]
     const maxSteps = Math.ceil((p.gapDurationS * 1000) / sampleMs) + 2
     let k = Math.ceil((t - startTime - p.sampleOffsetMs) / sampleMs) - 1
     for (let step = 0; step < maxSteps && k >= 0; step++, k--) {
-      const f = fix(v, k)
+      const f = pointAt(v, k)
       if (f) return f
     }
     return null
   }
 
-  // Every `stride`-th fix of vehicle v in [start, end), for building routes.
+  // Every `stride`-th point of vehicle v in [start, end), for building routes.
   // Writes lat/lng (degrees) and ts; a signal gap is marked by ts = NaN so the
   // route can be broken there. Returns the number of entries written.
   function sampleTrack(v, start, end, stride, outLat, outLng, outTs) {
@@ -327,7 +327,7 @@ export function createSyntheticSource({
     for (let k = first; ; k += stride) {
       const t = startTime + p.sampleOffsetMs + k * sampleMs
       if (t >= end || n >= outTs.length) break
-      const f = fix(v, k)
+      const f = pointAt(v, k)
       if (!f) {
         if (!lastWasGap) { outTs[n] = NaN; n++ }
         lastWasGap = true
@@ -342,10 +342,10 @@ export function createSyntheticSource({
     return n
   }
 
-  // Generates all fixes in [start, end) for every vehicle (synchronously).
+  // Generates all points in [start, end) for every vehicle (synchronously).
   function generate(start, end) {
     const counts = new Uint32Array(vehicleCount)
-    // First pass: count fixes so arrays are allocated exactly once.
+    // First pass: count points so arrays are allocated exactly once.
     for (let v = 0; v < vehicleCount; v++) {
       const p = params[v]
       let n = 0
@@ -381,7 +381,7 @@ export function createSyntheticSource({
       for (let k = Math.max(0, first); ; k++) {
         const t = startTime + p.sampleOffsetMs + k * sampleMs
         if (t >= end) break
-        const f = fix(v, k)
+        const f = pointAt(v, k)
         if (!f) continue
         ts[i] = f.t
         lat[i] = f.lat
@@ -390,7 +390,7 @@ export function createSyntheticSource({
         speed[i] = f.speed
         i++
       }
-      const before = lastFixBefore(v, start)
+      const before = lastPointBefore(v, start)
       if (before) {
         prev.ts[v] = before.t
         prev.lat[v] = before.lat

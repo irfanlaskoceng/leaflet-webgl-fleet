@@ -2,9 +2,9 @@
 // receiver might report. Deterministic (seeded) so a scenario can be replayed.
 //
 // Error types:
-// - noise:  small jitter on every fix (a few meters)
-// - spike:  one wild fix, the next fix is fine again (multipath / bad fix)
-// - hold:   the fix stays off by a fixed offset for several ticks, then snaps
+// - noise:  small jitter on every point (a few meters)
+// - spike:  one wild point, the next point is fine again (multipath / bad point)
+// - hold:   the point stays off by a fixed offset for several ticks, then snaps
 //           back (tunnel exit, urban canyon, lost lock)
 
 const METERS_PER_DEG_LAT = 111320
@@ -38,8 +38,8 @@ export function distanceMeters(a, b) {
 
 export const DEFAULT_GPS_JUMP_OPTIONS = {
   seed: 1,
-  jumpRate: 0.0005, // probability per vehicle per fix that a jump starts
-  spikeShare: 0.6, // share of jumps that are single-fix spikes (rest: hold)
+  jumpRate: 0.0005, // probability per vehicle per point that a jump starts
+  spikeShare: 0.6, // share of jumps that are single-point spikes (rest: hold)
   minJumpM: 80,
   maxJumpM: 600,
   holdMinTicks: 5,
@@ -51,8 +51,8 @@ export function createGpsJumpSimulator(options = {}) {
   const o = { ...DEFAULT_GPS_JUMP_OPTIONS, ...options }
   const rand = mulberry32(o.seed)
   const active = new Map() // id -> { type, north, east, ticksLeft, distanceM, started }
-  const ended = new Map() // id -> finished jump, reported as 'end' on the next clean fix
-  const stats = { fixes: 0, spikes: 0, holds: 0, active: 0 }
+  const ended = new Map() // id -> finished jump, reported as 'end' on the next clean point
+  const stats = { points: 0, spikes: 0, holds: 0, active: 0 }
 
   function startJump(id, type, distanceM) {
     const angle = rand() * Math.PI * 2
@@ -83,11 +83,11 @@ export function createGpsJumpSimulator(options = {}) {
       return startJump(id, type, distanceM)
     },
 
-    // Returns the reported fix for a vehicle's true position, plus `event`:
-    // { kind: 'start' | 'end', type, distanceM } on the first jumped fix and on
-    // the first clean fix after a jump, otherwise null.
+    // Returns the reported point for a vehicle's true position, plus `event`:
+    // { kind: 'start' | 'end', type, distanceM } on the first jumped point and on
+    // the first clean point after a jump, otherwise null.
     report(id, lat, lng, { rate = o.jumpRate } = {}) {
-      stats.fixes++
+      stats.points++
       let event = null
       let jump = active.get(id)
       if (!jump) {
@@ -121,7 +121,7 @@ export function createGpsJumpSimulator(options = {}) {
     reset() {
       active.clear()
       ended.clear()
-      stats.fixes = stats.spikes = stats.holds = stats.active = 0
+      stats.points = stats.spikes = stats.holds = stats.active = 0
     },
   }
 }

@@ -1,6 +1,6 @@
 // Same interface as createSyntheticSource(), but chunks are produced in a Web
 // Worker so the main thread (rendering, interaction) never stalls on them.
-// Measured: a 500k-fix chunk takes ~150 ms to build, which would otherwise be a
+// Measured: a 500k-point chunk takes ~150 ms to build, which would otherwise be a
 // visible hitch every time a chunk arrives.
 export function createWorkerSyntheticSource(options) {
   const worker = new Worker(new URL('./syntheticWorker.js', import.meta.url), { type: 'module' })
@@ -44,7 +44,7 @@ export function createWorkerSyntheticSource(options) {
         worker.postMessage({ type: 'routes', id, options: routeOptions })
       })
     },
-    // Full-resolution route of one vehicle (every fix), built in the worker.
+    // Full-resolution route of one vehicle (every point), built in the worker.
     buildVehicleRoute(vehicle, routeOptions) {
       return new Promise((resolve, reject) => {
         const id = nextId++

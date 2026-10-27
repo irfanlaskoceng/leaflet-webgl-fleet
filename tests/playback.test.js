@@ -76,7 +76,7 @@ describe('PlaybackClock', () => {
 describe('interpolate helpers', () => {
   const ts = Float64Array.from([10, 20, 30, 40, 50])
 
-  it('seekIndex finds the last fix at or before t', () => {
+  it('seekIndex finds the last point at or before t', () => {
     expect(seekIndex(ts, 5, 0, 5)).toBe(-1)
     expect(seekIndex(ts, 10, 0, 5)).toBe(0)
     expect(seekIndex(ts, 29.9, 0, 5)).toBe(1)
@@ -111,7 +111,7 @@ describe('interpolate helpers', () => {
 describe('syntheticSource', () => {
   const source = createSyntheticSource({ vehicleCount: 20, seed: 7, startTime: T0, latencyMs: 0 })
 
-  it('produces sorted 1 Hz fixes per vehicle with gaps and stops', () => {
+  it('produces sorted 1 Hz points per vehicle with gaps and stops', () => {
     const d = source.generate(T0, T0 + 60 * MIN)
     let gaps = 0
     let stops = 0
@@ -194,7 +194,7 @@ describe('syntheticSource', () => {
         if (d.ts[i + 1] - d.ts[i - 1] !== 2000 || !d.speed[i - 1] || !d.speed[i] || !d.speed[i + 1]) continue
         const h = d.heading[i] / 100
         if (Math.abs(d.heading[i + 1] - d.heading[i - 1]) > 1000) continue // cornering
-        // Direction of motion around fix i (central difference).
+        // Direction of motion around point i (central difference).
         const dn = (d.lat[i + 1] - d.lat[i - 1]) / COORD_SCALE * 111320
         const de = (d.lng[i + 1] - d.lng[i - 1]) / COORD_SCALE * 111320 * cosLat
         if (Math.hypot(dn, de) < 10) continue
@@ -251,7 +251,7 @@ function tableSource(rows, vehicleCount = 1) {
         heading: Uint16Array.from(list, (r) => (r ? Math.round(r.heading * 100) : 0)),
         speed: Uint16Array.from(list, (r) => (r ? Math.round(r.speed * 100) : 0)),
       })
-      // Last fix before `start` per vehicle, like a history API should return.
+      // Last point before `start` per vehicle, like a history API should return.
       const prev = Array.from({ length: vehicleCount }, (_, v) =>
         rows.filter((r) => r.v === v && r.t < start).sort((a, b) => b.t - a.t)[0] ?? null)
       return Promise.resolve({ start, end, vehicleCount, offsets, ...columns(sel), prev: columns(prev) })
@@ -301,7 +301,7 @@ describe('HistoryStore', () => {
     expect(store.sample(0, 4600, out)).toBe(STATE.STOPPED)
     expect(out).toMatchObject(held) // anchored: no jitter
     expect(store.sample(0, 30000, out)).toBe(STATE.GAP)
-    expect(out.lat).toBeCloseTo(1.00009, 6) // last known fix, not a straight-line guess
+    expect(out.lat).toBeCloseTo(1.00009, 6) // last known point, not a straight-line guess
     expect(store.sample(0, 90000, out)).toBe(STATE.ENDED)
     expect(out.lat).toBeCloseTo(1.01, 6)
   })
@@ -351,21 +351,21 @@ describe('HistoryStore', () => {
 })
 
 describe('gaps spanning several chunks', () => {
-  it('shows the last known fix (GAP), not HIDDEN, when earlier chunks have no fixes', async () => {
+  it('shows the last known point (GAP), not HIDDEN, when earlier chunks have no points', async () => {
     const rows = [
       { v: 0, t: 500, lat: 2, lng: 2, heading: 0, speed: 30 },
-      // no fixes for chunks 1-3 (signal lost)
+      // no points for chunks 1-3 (signal lost)
       { v: 0, t: 45000, lat: 2.01, lng: 2, heading: 0, speed: 30 },
     ]
     const store = new HistoryStore({ source: tableSource(rows), start: 0, end: 60000, chunkMs: 10000, gapMs: 30000 })
     store.require(35000, { aheadMs: 0 }) // only chunk 3 is loaded
     await flush()
     const out = {}
-    expect(store.sample(0, 35000, out)).toBe(STATE.GAP) // 34.5 s since the last fix > 30 s
+    expect(store.sample(0, 35000, out)).toBe(STATE.GAP) // 34.5 s since the last point > 30 s
     expect(out.lat).toBeCloseTo(2, 6)
   })
 
-  it('synthetic chunks carry the last fix before their start', () => {
+  it('synthetic chunks carry the last point before their start', () => {
     const source = createSyntheticSource({ vehicleCount: 30, seed: 3, startTime: T0, latencyMs: 0 })
     const a = source.generate(T0, T0 + 10 * MIN)
     const b = source.generate(T0 + 10 * MIN, T0 + 20 * MIN)
@@ -375,7 +375,7 @@ describe('gaps spanning several chunks', () => {
       expect(b.prev.ts[v]).toBe(a.ts[lastOfA])
       expect(b.prev.lat[v]).toBe(a.lat[lastOfA])
     }
-    expect(Number.isNaN(a.prev.ts[0])).toBe(true) // nothing before the very first fix
+    expect(Number.isNaN(a.prev.ts[0])).toBe(true) // nothing before the very first point
   })
 })
 

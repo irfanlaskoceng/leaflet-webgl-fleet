@@ -52,7 +52,7 @@ function createVehiclePopup(marker) {
   const playback = playbackMode.value
   const fieldList = playback
     ? [
-        ['status', 'Status'], ['speed', 'Kecepatan'], ['time', 'Waktu data'], ['fixes', 'Titik GPS'],
+        ['status', 'Status'], ['speed', 'Kecepatan'], ['time', 'Waktu data'], ['points', 'Titik GPS'],
         ['heading', 'Heading'], ['position', 'Posisi'], ['type', 'Jenis'],
       ]
     : [['heading', 'Heading'], ['position', 'Posisi'], ['type', 'Jenis']]
@@ -97,7 +97,7 @@ function updateVehiclePopup(marker) {
     popupEls.fields.status.textContent = info?.stateText ?? '—'
     popupEls.fields.speed.textContent = speedText(info)
     popupEls.fields.time.textContent = info ? `${fmtTime(info.time)} WIB` : '—'
-    popupEls.fields.fixes.textContent = fixesText(info)
+    popupEls.fields.points.textContent = pointsText(info)
   }
   syncFollowButton()
   syncHistoryButton()
@@ -108,11 +108,11 @@ function playbackInfo(id) {
   return playbackMode.value ? playbackPanel.value?.vehicleInfo(id) ?? null : null
 }
 
-// "passed / total" GPS fixes in the playback range (known once the vehicle's route has loaded).
-function fixesText(info) {
+// "passed / total" GPS points in the playback range (known once the vehicle's route has loaded).
+function pointsText(info) {
   if (!info) return '—'
-  if (!info.fixes) return 'memuat…'
-  return `${info.fixes.passed.toLocaleString('id-ID')} / ${info.fixes.total.toLocaleString('id-ID')} dilewati`
+  if (!info.points) return 'memuat…'
+  return `${info.points.passed.toLocaleString('id-ID')} / ${info.points.total.toLocaleString('id-ID')} dilewati`
 }
 
 function speedText(info) {
@@ -147,7 +147,7 @@ function recordHistory(updates) {
     }
     h.points.push([u.lat, u.lng])
     h.updatedAt = now
-    // Trim in chunks so the array is not shifted on every fix.
+    // Trim in chunks so the array is not shifted on every point.
     if (h.points.length > HISTORY_MAX_POINTS + 50) h.points.splice(0, h.points.length - HISTORY_MAX_POINTS)
   }
   if (historyId.value && historyLine) {
@@ -209,8 +209,8 @@ function refreshDetail() {
         ['Status', info?.stateText ?? '—'],
         ['Kecepatan', speedText(info)],
         ['Waktu data', info ? `${fmtTime(info.time)} WIB, ${dateFormat.format(info.time)}` : '—'],
-        ['Titik GPS (rentang)', info?.fixes ? info.fixes.total.toLocaleString('id-ID') : fixesText(info)],
-        ['Sudah dilewati', info?.fixes ? info.fixes.passed.toLocaleString('id-ID') : '—'],
+        ['Titik GPS (rentang)', info?.points ? info.points.total.toLocaleString('id-ID') : pointsText(info)],
+        ['Sudah dilewati', info?.points ? info.points.passed.toLocaleString('id-ID') : '—'],
       ]
     : []
   const liveRows = playbackMode.value
@@ -420,17 +420,17 @@ let gps = createGpsJumpSimulator({ seed: 2026 })
 const highlighted = new Set()
 const vh001Truth = { lat: baseVehicles[0].lat, lng: baseVehicles[0].lng }
 
-function reportFix(id, lat, lng, vehicleHeading) {
+function reportPoint(id, lat, lng, vehicleHeading) {
   const update = { id, lat, lng, heading: vehicleHeading }
   if (!gpsJumpOn.value) return update
-  const fix = gps.report(id, lat, lng, id === FOCUS_ID ? { rate: FOCUS_JUMP_RATE } : undefined)
-  update.lat = fix.lat
-  update.lng = fix.lng
-  if (fix.event?.kind === 'start') {
+  const point = gps.report(id, lat, lng, id === FOCUS_ID ? { rate: FOCUS_JUMP_RATE } : undefined)
+  update.lat = point.lat
+  update.lng = point.lng
+  if (point.event?.kind === 'start') {
     update.color = JUMP_COLOR
     highlighted.add(id)
-    gpsInfo.value.last = { id, type: fix.event.type, distanceM: Math.round(fix.event.distanceM) }
-  } else if (fix.event?.kind === 'end') {
+    gpsInfo.value.last = { id, type: point.event.type, distanceM: Math.round(point.event.distanceM) }
+  } else if (point.event?.kind === 'end') {
     update.color = NORMAL_COLOR
     highlighted.delete(id)
   }
@@ -471,7 +471,7 @@ function moveVehicles() {
   if (layer.getMarker(FOCUS_ID)) {
     vh001Truth.lat += Math.sin(heading * Math.PI / 180) * 0.000045
     vh001Truth.lng += Math.cos(heading * Math.PI / 180) * 0.000045
-    updates.push(reportFix(FOCUS_ID, vh001Truth.lat, vh001Truth.lng, heading))
+    updates.push(reportPoint(FOCUS_ID, vh001Truth.lat, vh001Truth.lng, heading))
   }
   const b = layer.getMarker('VH-002')
   if (b) updates.push({ id: b.id, heading: (b.heading + 1.5) % 360 })
@@ -480,7 +480,7 @@ function moveVehicles() {
     const rad = v.heading * Math.PI / 180
     v.lat += Math.cos(rad) * 0.00003
     v.lng += Math.sin(rad) * 0.00003
-    updates.push(reportFix(v.id, v.lat, v.lng, v.heading))
+    updates.push(reportPoint(v.id, v.lat, v.lng, v.heading))
   }
   if (updates.length) {
     layer.updateMarkers(updates)

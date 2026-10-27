@@ -16,7 +16,7 @@ self.onmessage = ({ data }) => {
         ? buildVehicleRoute(source, data.vehicle, data.options)
         : buildRoutes(source, data.options)
       const buffers = [routes.segments.buffer, ...routes.levels.flatMap((l) => [l.tiles.start.buffer, l.tiles.count.buffer, l.tiles.bounds.buffer])]
-      if (routes.fixTimes) buffers.push(routes.fixTimes.buffer)
+      if (routes.pointTimes) buffers.push(routes.pointTimes.buffer)
       self.postMessage({ id: data.id, routes }, buffers)
     } catch (error) {
       self.postMessage({ id: data.id, error: error.message })

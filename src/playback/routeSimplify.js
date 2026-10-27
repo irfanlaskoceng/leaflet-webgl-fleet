@@ -1,10 +1,10 @@
 // Time-aware trajectory simplification (Douglas–Peucker with the synchronized
 // Euclidean distance, "SED", a.k.a. TD-TR).
 //
-// Plain Douglas–Peucker keeps the shape but not the timing: a stop (many fixes
+// Plain Douglas–Peucker keeps the shape but not the timing: a stop (many points
 // at one spot) collapses into one segment, so a "traveled / not yet traveled"
 // split interpolated by time would drift away from the vehicle. SED measures,
-// for each dropped fix, the distance between where it really was and where the
+// for each dropped point, the distance between where it really was and where the
 // simplified segment says it would be AT THAT SAME TIME. Keeping that under the
 // tolerance preserves both geometry and timing.
 //

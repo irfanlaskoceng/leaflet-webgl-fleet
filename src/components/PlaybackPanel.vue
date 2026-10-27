@@ -38,17 +38,17 @@ const diag = ref(null)
 const selected = ref(null) // { index, id }
 const inspector = ref(null)
 // Routes are shown only for the selected vehicle, at full resolution (every
-// recorded fix, no simplification), so what you see is the real data.
+// recorded point, no simplification), so what you see is the real data.
 const ROUTE_MODES = [
   { value: 'selected', label: 'Kendaraan terpilih' },
   { value: 'off', label: 'Off' },
 ]
 const routeMode = ref('selected')
-// Direction marker drawn at every fix of the route.
+// Direction marker drawn at every point of the route.
 const MARKERS = [
   { value: 'chevron', label: 'Chevron ›' },
   { value: 'triangle', label: 'Segitiga ▲' },
-  { value: 'dot', label: 'Titik ●' },
+  { value: 'dot', label: 'Bulatan ●' },
   { value: 'image', label: 'Gambar PNG' },
   { value: 'none', label: 'Off' },
 ]
@@ -60,7 +60,7 @@ let engine = null
 let lastUi = 0
 
 
-// Aim for ~500k fixes per chunk (1 Hz data) so one chunk loads quickly at any fleet size.
+// Aim for ~500k points per chunk (1 Hz data) so one chunk loads quickly at any fleet size.
 function chunkMsFor(count) {
   return Math.min(15 * 60 * 1000, Math.max(60 * 1000, Math.round(500000 / count) * 1000))
 }
@@ -96,7 +96,7 @@ function build() {
   routeStatus.value = { building: false, stats: null, error: null }
 }
 
-// Loads the selected vehicle's exact route (every fix over the range).
+// Loads the selected vehicle's exact route (every point over the range).
 async function syncRoute() {
   const forEngine = engine
   if (!forEngine) return
@@ -122,7 +122,7 @@ function onFrame(d) {
   lastUi = now
   diag.value = {
     ...d, counts: { ...d.counts }, route: props.layer.getRouteStats(),
-    fixes: selected.value ? engine.fixProgress(selected.value.index) : null,
+    selectedPoints: selected.value ? engine.pointProgress(selected.value.index) : null,
   }
   if (selected.value) inspector.value = engine.inspect(selected.value.index)
 }
@@ -183,7 +183,7 @@ function vehicleInfo(id) {
   const info = engine.inspect(index)
   return {
     state: info.state, stateText: STATE_TEXT[info.state] ?? '—', speed: info.speed ?? null, time: engine.clock.time,
-    fixes: engine.fixProgress(index), // { total, passed } once this vehicle's route is loaded, else null
+    points: engine.pointProgress(index), // { total, passed } once this vehicle's route is loaded, else null
   }
 }
 
@@ -272,8 +272,8 @@ defineExpose({ engine: () => engine, vehicleInfo })
       <div><dt>Interpolasi / apply</dt><dd>{{ diag.sampleMs.toFixed(2) }} / {{ diag.applyMs.toFixed(2) }} ms</dd></div>
       <div><dt>Load / abort / evict</dt><dd>{{ diag.loads }} / {{ diag.aborts }} / {{ diag.evictions }}</dd></div>
       <template v-if="routeStatus.stats">
-        <div><dt>Titik GPS {{ selected?.id }}</dt><dd>{{ routeStatus.stats.fixes.toLocaleString('id-ID') }} dalam rentang</dd></div>
-        <div><dt>Sudah dilewati</dt><dd>{{ diag.fixes ? `${diag.fixes.passed.toLocaleString('id-ID')} / ${diag.fixes.total.toLocaleString('id-ID')}` : '—' }}</dd></div>
+        <div><dt>Titik GPS {{ selected?.id }}</dt><dd>{{ routeStatus.stats.points.toLocaleString('id-ID') }} dalam rentang</dd></div>
+        <div><dt>Sudah dilewati</dt><dd>{{ diag.selectedPoints ? `${diag.selectedPoints.passed.toLocaleString('id-ID')} / ${diag.selectedPoints.total.toLocaleString('id-ID')}` : '—' }}</dd></div>
         <div><dt>Segmen / putus (gap)</dt><dd>{{ routeStatus.stats.segments.toLocaleString('id-ID') }} / {{ routeStatus.stats.gaps }}</dd></div>
         <div><dt>Memori GPU rute</dt><dd>{{ (routeStatus.stats.bytes / 1024).toFixed(0) }} KB</dd></div>
         <div><dt>Bangun rute</dt><dd>{{ routeStatus.stats.buildMs }} ms</dd></div>

@@ -1,6 +1,6 @@
 // Builds GPU-ready route segments for every vehicle over a time range.
 //
-// Per vehicle: sample its track (every `stride`-th fix, so the whole fleet stays
+// Per vehicle: sample its track (every `stride`-th point, so the whole fleet stays
 // within a sample budget), break it at signal gaps, simplify each run with the
 // time-aware SED Douglas–Peucker, and emit one segment per kept pair of points.
 // A per-vehicle segment budget keeps the finest level bounded: when a vehicle
@@ -121,9 +121,9 @@ export function buildRoutes(source, {
 } = {}) {
   const startedAt = Date.now()
   const n = source.vehicleCount
-  const fixesPerVehicle = Math.ceil((end - start) / source.sampleMs)
-  const stride = Math.max(1, Math.ceil((n * fixesPerVehicle) / maxSamples))
-  const capacity = Math.ceil(fixesPerVehicle / stride) + 2
+  const pointsPerVehicle = Math.ceil((end - start) / source.sampleMs)
+  const stride = Math.max(1, Math.ceil((n * pointsPerVehicle) / maxSamples))
+  const capacity = Math.ceil(pointsPerVehicle / stride) + 2
   const perVehicleBudget = Math.max(16, Math.floor(maxSegments / n))
 
   const lat = new Float64Array(capacity)
@@ -245,23 +245,23 @@ export function buildRoutes(source, {
   }
 }
 
-// Number of fixes recorded at or before `time` (ms), from a route's ascending
-// fixTimes (binary search).
-export function countFixesUpTo(fixTimes, time) {
+// Number of points recorded at or before `time` (ms), from a route's ascending
+// pointTimes (binary search).
+export function countPointsUpTo(pointTimes, time) {
   let lo = 0
-  let hi = fixTimes.length
+  let hi = pointTimes.length
   while (lo < hi) {
     const mid = (lo + hi) >> 1
-    if (fixTimes[mid] <= time) lo = mid + 1
+    if (pointTimes[mid] <= time) lo = mid + 1
     else hi = mid
   }
   return lo
 }
 
-// Full-resolution route of ONE vehicle: every fix in [start, end), no sampling
+// Full-resolution route of ONE vehicle: every point in [start, end), no sampling
 // and no simplification, so the line shows exactly the data that was recorded
 // (and exactly the points the playback interpolates between). One segment per
-// pair of consecutive fixes; the line is broken at signal gaps (no fix for more
+// pair of consecutive points; the line is broken at signal gaps (no point for more
 // than gapMs). Same output shape as buildRoutes(), with a single level.
 export function buildVehicleRoute(source, vehicle, { start, end, origin, gapMs = 30 * 1000 } = {}) {
   const startedAt = Date.now()
@@ -274,26 +274,26 @@ export function buildVehicleRoute(source, vehicle, { start, end, origin, gapMs =
   const o = mercatorWorld(origin.lat, origin.lng, { wx: 0, wy: 0 })
   const world = { wx: 0, wy: 0 }
   const writer = new SegmentWriter(total)
-  const fixTimes = new Float64Array(total) // every fix's time (ms), ascending
-  let fixes = 0
+  const pointTimes = new Float64Array(total) // every point's time (ms), ascending
+  let points = 0
   let gaps = 0
   let distance = 0
   let prevX = 0
   let prevY = 0
-  let prevT = NaN // NaN: no previous fix in the current run
+  let prevT = NaN // NaN: no previous point in the current run
   for (let i = 0; i < total; i++) {
     if (Number.isNaN(ts[i])) { // gap marker from the source
       if (!Number.isNaN(prevT)) gaps++
       prevT = NaN
       continue
     }
-    fixTimes[fixes++] = ts[i]
+    pointTimes[points++] = ts[i]
     mercatorWorld(lat[i], lng[i], world)
     const x = world.wx - o.wx
     const y = world.wy - o.wy
     if (!Number.isNaN(prevT)) {
       if (ts[i] - prevT > gapMs) {
-        gaps++ // too long without a fix: do not draw a straight line across it
+        gaps++ // too long without a point: do not draw a straight line across it
       } else {
         const length = Math.hypot(x - prevX, y - prevY)
         writer.push(prevX, prevY, x, y, (prevT - start) / 1000, (ts[i] - start) / 1000, distance, distance + length, vehicle)
@@ -315,11 +315,11 @@ export function buildVehicleRoute(source, vehicle, { start, end, origin, gapMs =
     start,
     end,
     vehicle,
-    fixTimes: fixTimes.slice(0, fixes), // for "fixes passed so far" (countFixesUpTo)
+    pointTimes: pointTimes.slice(0, points), // for "points passed so far" (countPointsUpTo)
     stats: {
       raw: true,
       vehicle,
-      fixes,
+      points,
       segments: writer.count,
       gaps,
       bytes: data.byteLength,

@@ -1,11 +1,11 @@
 // Pure helpers for sampling a vehicle's history at a playback time.
 
 export const STATE = Object.freeze({
-  HIDDEN: 'hidden', // before the vehicle's first fix (or no recent data)
-  MOVING: 'moving', // interpolated between two fixes
+  HIDDEN: 'hidden', // before the vehicle's first point (or no recent data)
+  MOVING: 'moving', // interpolated between two points
   STOPPED: 'stopped', // speed ~0: position held still (no GPS jitter)
-  GAP: 'gap', // fixes too far apart in time: shown at the last fix, not interpolated
-  ENDED: 'ended', // after the vehicle's last fix in the range
+  GAP: 'gap', // points too far apart in time: shown at the last point, not interpolated
+  ENDED: 'ended', // after the vehicle's last point in the range
   LOADING: 'loading', // the needed history chunk is not loaded yet
 })
 
@@ -39,7 +39,7 @@ export function lerpAngle(a, b, f) {
   return (((a + delta * f) % 360) + 360) % 360
 }
 
-// Decides how to show the span between two consecutive fixes.
+// Decides how to show the span between two consecutive points.
 export function classifySegment(dtMs, speed0, speed1, { gapMs, stopKmh }) {
   if (dtMs > gapMs) return STATE.GAP
   if (speed0 < stopKmh && speed1 < stopKmh) return STATE.STOPPED

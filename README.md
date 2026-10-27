@@ -228,9 +228,9 @@ atlas lalu dipakai ulang.
 ## Playback history (prototipe)
 
 Memutar ulang history banyak kendaraan sekaligus dengan satu master clock. Saat ini datanya berasal dari sumber
-sintetis (`src/playback/syntheticSource.js`) yang meniru API history backend: 1 fix per detik, berhenti berkala,
+sintetis (`src/playback/syntheticSource.js`) yang meniru API history backend: 1 titik GPS per detik, berhenti berkala,
 gap sinyal, dan noise GPS ±3 m yang bergeser perlahan seperti receiver sungguhan (berubah tiap ±20 detik, plus
-sedikit jitter per fix). Heading yang dilaporkan adalah arah gerak titik terukur itu (plus noise ±0,8°), jadi di
+sedikit jitter per titik). Heading yang dilaporkan adalah arah gerak titik terukur itu (plus noise ±0,8°), jadi di
 jalan lurus pun heading berubah sedikit mengikuti posisinya. Setiap kendaraan menyusuri jalan acak pada grid jalan (blok 120 m, belok 90° di
 persimpangan dengan radius ±9 m, sesekali putar balik), jadi heading berubah seperti data nyata. Grid ini sintetis:
 tidak mengikuti jalan OSM di peta.
@@ -250,7 +250,7 @@ Cara kerjanya:
 - **Master clock**: waktu maju sebesar waktu nyata × kecepatan, jadi playback berjalan sama cepat di FPS berapa pun.
   Waktu saat tab tersembunyi tidak ikut diputar.
 - **Data kolom (typed array)** per chunk waktu: ±20 byte per titik (1 juta titik ≈ 20 MB), tanpa parsing JSON.
-  Setiap chunk juga membawa *fix terakhir sebelum chunk dimulai* per kendaraan, jadi gap panjang tetap tertangani.
+  Setiap chunk juga membawa *titik GPS terakhir sebelum chunk dimulai* per kendaraan, jadi gap panjang tetap tertangani.
 - **Pemuatan bertahap**: chunk di sekitar waktu playback dimuat lebih dulu, lookahead bertambah sesuai kecepatan,
   request yang tidak relevan setelah seek dibatalkan, dan anggaran memori (default 256 MB) dijaga dengan LRU.
 - **Interpolasi**: cursor per kendaraan (binary search hanya saat seek), heading lewat busur terpendek,
@@ -260,10 +260,10 @@ Cara kerjanya:
 
 Status kendaraan: `moving`, `stopped`, `gap` (redup), `ended` (redup), `hidden` (belum ada data), `loading`.
 
-**Jumlah titik GPS per kendaraan.** Data sintetis berisi 1 fix per detik, jadi rentang 1/2/6 jam berisi paling
+**Jumlah titik GPS per kendaraan.** Data sintetis berisi 1 titik GPS per detik, jadi rentang 1/2/6 jam berisi paling
 banyak 3.600/7.200/21.600 titik per kendaraan. Gap sinyal mengurangi ±8% (contoh 6 jam: 17.760–21.051, rata-rata
 ±19.800), dan ±19% titik tercatat saat kendaraan berhenti. Di demo, popup dan Detail kendaraan yang diklik
-menampilkan *titik dilewati / total titik dalam rentang* (`engine.fixProgress(index)`, tersedia setelah rutenya
+menampilkan *titik dilewati / total titik dalam rentang* (`engine.pointProgress(index)`, tersedia setelah rutenya
 dimuat). "Titik di memori" di panel adalah total semua kendaraan yang sedang dimuat, bukan per kendaraan.
 
 **Kebutuhan memori.** Satu titik ±20 byte (data kolom), jadi:
@@ -288,8 +288,8 @@ Untuk backend sungguhan, buat objek `source` dengan bentuk yang sama: `vehicleCo
 
 ### Rute di peta
 
-Demo menampilkan rute **hanya untuk kendaraan yang dipilih**, dengan **data asli**: setiap fix GPS dalam rentang
-playback menjadi titik rute, tanpa penyederhanaan atau sampling. Ujung setiap segmen identik dengan fix yang
+Demo menampilkan rute **hanya untuk kendaraan yang dipilih**, dengan **data asli**: setiap titik GPS dalam rentang
+playback menjadi titik rute, tanpa penyederhanaan atau sampling. Ujung setiap segmen identik dengan titik GPS yang
 tercatat (diuji di `tests/routes.test.js`).
 
 ```js
@@ -298,27 +298,27 @@ engine.clearVehicleRoute()
 ```
 
 - **Lewat / belum lewat** dihitung di shader dari waktu playback: bagian yang sudah dilewati solid, sisanya garis
-  polos transparan, dengan penanda arah di setiap fix GPS. Karena titiknya sama persis dengan data playback, batasnya tepat di posisi kendaraan
+  polos transparan, dengan penanda arah di setiap titik GPS. Karena titiknya sama persis dengan data playback, batasnya tepat di posisi kendaraan
   (terukur ±0,06 cm; dengan penyederhanaan 6 m sebelumnya bisa meleset hingga ±5,7 m).
-- **Gap sinyal** (jeda antar fix > `gapMs`, default 30 detik, sama dengan aturan playback) memutus garis, bukan
+- **Gap sinyal** (jeda antar-titik GPS > `gapMs`, default 30 detik, sama dengan aturan playback) memutus garis, bukan
   disambung lurus.
-- **Ringan**: 2 jam data 1 Hz (±6.900 fix) ≈ 240 KB GPU dan dibangun ±11 ms di Worker. Memilih kendaraan lain saat
+- **Ringan**: 2 jam data 1 Hz (±6.900 titik GPS) ≈ 240 KB GPU dan dibangun ±11 ms di Worker. Memilih kendaraan lain saat
   rute sebelumnya masih dibangun membuang hasil yang usang.
 - Pilihan rute di demo: **Kendaraan terpilih** (default) atau **Off**.
-- **Penanda arah** di fix GPS: chevron `›` (default, kecil dan tidak menutupi garis), segitiga, titik, atau **gambar
+- **Penanda arah** di titik GPS: chevron `›` (default, kecil dan tidak menutupi garis), segitiga, bulatan, atau **gambar
   sendiri** (PNG/JPG/WebP/SVG). Warna bentuk bawaan kontras dengan garis di bawahnya: di bagian yang sudah dilewati
   putih dengan tepi gelap, di bagian yang belum dilewati berwarna kendaraan dengan tepi putih. Gambar dipakai apa
   adanya dan harus **menghadap ke atas** (seperti ikon kendaraan di heading 0°); layer memutarnya searah perjalanan.
-- **Jarak antar-penanda rata** di layar: penanda selalu diletakkan tepat di fix asli, kira-kira setiap `arrowMinPx`
-  piksel di sepanjang rute. Bila fix lebih renggang dari itu (zoom dekat), setiap fix mendapat penanda; saat zoom
-  jauh atau kendaraan pelan, sebagian fix dilewati agar tidak menumpuk. Atur lewat:
+- **Jarak antar-penanda rata** di layar: penanda selalu diletakkan tepat di titik GPS asli, kira-kira setiap `arrowMinPx`
+  piksel di sepanjang rute. Bila titik GPS lebih renggang dari itu (zoom dekat), setiap titik GPS mendapat penanda; saat zoom
+  jauh atau kendaraan pelan, sebagian titik GPS dilewati agar tidak menumpuk. Atur lewat:
 
   ```js
   layer.setRouteOptions({
     arrows: 'all',          // 'all' | 'future' (hanya yang belum dilewati) | 'none'
     arrowShape: 'chevron',  // 'chevron' | 'triangle' | 'dot' | 'image'
     arrowSize: 7,           // px (bentuk bawaan)
-    arrowMinPx: 12,         // jarak antar-penanda di layar; 0 = semua fix
+    arrowMinPx: 12,         // jarak antar-penanda di layar; 0 = semua titik GPS
     arrowIcon: null,        // URL gambar untuk 'image', mis. '/icons/route-arrow.png'
     arrowIconSize: 14,      // px (gambar); jaraknya minimal arrowIconSize + 4 agar tidak menumpuk
     futureAlpha: 0.35,      // opasitas garis yang belum dilewati
@@ -330,24 +330,24 @@ engine.clearVehicleRoute()
 
 #### Kenapa jumlah penanda berubah saat zoom
 
-Penanda berukuran tetap di layar, sedangkan jarak antar-fix di layar berlipat dua setiap naik satu level zoom.
-Contoh: data 1 Hz, kendaraan 51 km/jam (±14 m antar-fix), di Jakarta, penanda gambar (jarak minimal 18 px):
+Penanda berukuran tetap di layar, sedangkan jarak antar-titik GPS di layar berlipat dua setiap naik satu level zoom.
+Contoh: data 1 Hz, kendaraan 51 km/jam (±14 m antar-titik GPS), di Jakarta, penanda gambar (jarak minimal 18 px):
 
-| Zoom | 1 px ≈ | Jarak antar-fix di layar | Fix yang diberi penanda |
+| Zoom | 1 px ≈ | Jarak antar-titik GPS di layar | Titik GPS yang diberi penanda |
 | --- | --- | --- | --- |
-| 12 | 38 m | ±0,4 px (±3 fix per piksel) | ±1 dari 49 |
+| 12 | 38 m | ±0,4 px (±3 titik GPS per piksel) | ±1 dari 49 |
 | 14 | 9,5 m | ±1,5 px | ±1 dari 12 |
 | 16 | 2,4 m | ±6 px | ±1 dari 3 |
 | 17 | 1,2 m | ±12 px | ±2 dari 3 |
 | 18–19 | 0,6–0,3 m | ±24–48 px | semua |
 
-- **Zoom jauh:** seluruh rute muat di layar dan banyak fix bertumpuk di piksel yang sama. Kalau semuanya diberi
-  penanda, hasilnya gumpalan yang menutupi garis, jadi hanya kira-kira satu fix setiap `arrowMinPx` piksel yang
-  diberi penanda (tetap di fix asli).
-- **Zoom dekat:** semakin di-zoom, semakin banyak fix yang ditandai, sampai semuanya mendapat penanda. Penanda di
-  layar justru terlihat makin jarang, karena di antara dua fix memang tidak ada data GPS. Penanda tidak pernah dibuat
+- **Zoom jauh:** seluruh rute muat di layar dan banyak titik GPS bertumpuk di piksel yang sama. Kalau semuanya diberi
+  penanda, hasilnya gumpalan yang menutupi garis, jadi hanya kira-kira satu titik GPS setiap `arrowMinPx` piksel yang
+  diberi penanda (tetap di titik GPS asli).
+- **Zoom dekat:** semakin di-zoom, semakin banyak titik GPS yang ditandai, sampai semuanya mendapat penanda. Penanda di
+  layar justru terlihat makin jarang, karena di antara dua titik GPS memang tidak ada data GPS. Penanda tidak pernah dibuat
   di posisi tebakan (interpolasi).
-- **Kendaraan berhenti atau sangat pelan:** fix-nya berdekatan (hanya bergeser karena noise GPS), jadi sebagian tetap
+- **Kendaraan berhenti atau sangat pelan:** titik GPS-nya berdekatan (hanya bergeser karena noise GPS), jadi sebagian tetap
   tidak ditandai bahkan di zoom 19.
 
 Penanda lebih rapat di zoom jauh: kecilkan `arrowMinPx` (dan `arrowIconSize` untuk gambar), dengan risiko penanda

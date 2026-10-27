@@ -9,7 +9,7 @@
 import { PlaybackClock } from './clock.js'
 import { HistoryStore } from './historyStore.js'
 import { STATE } from './interpolate.js'
-import { buildRoutes, buildVehicleRoute, countFixesUpTo } from './routeBuilder.js'
+import { buildRoutes, buildVehicleRoute, countPointsUpTo } from './routeBuilder.js'
 
 const VISUAL = { NONE: 0, NORMAL: 1, GHOST: 2, HIDDEN: 3 }
 const COLORS = {
@@ -64,7 +64,7 @@ export class PlaybackEngine {
 
   // Puts the playback vehicles on the layer (hidden until their history arrives)
   // and starts the frame loop.
-  // `placeholder` is where hidden vehicles sit until their first fix arrives.
+  // `placeholder` is where hidden vehicles sit until their first point arrives.
   start(placeholder = { lat: 0, lng: 0 }) {
     this.layer.setMarkers(this.vehicles.map((v) => ({
       ...v, lat: placeholder.lat, lng: placeholder.lng, color: COLORS[VISUAL.HIDDEN], label: false,
@@ -100,7 +100,7 @@ export class PlaybackEngine {
     return routes.stats
   }
 
-  // Shows the exact, unsimplified route of one vehicle (every recorded fix over
+  // Shows the exact, unsimplified route of one vehicle (every recorded point over
   // the playback range) and only that route. Selecting another vehicle while a
   // route is still loading discards the stale result. Resolves with the stats,
   // or null when superseded.
@@ -133,13 +133,13 @@ export class PlaybackEngine {
     this._vehicleRoute = null
   }
 
-  // GPS fixes of the vehicle whose route is shown: { total } in the playback
+  // GPS points of the vehicle whose route is shown: { total } in the playback
   // range and { passed } up to the current playback time. null for any other
   // vehicle (or while its route is still loading).
-  fixProgress(index) {
+  pointProgress(index) {
     const route = this._vehicleRoute
-    if (!route || route.vehicle !== index || !route.fixTimes) return null
-    return { total: route.fixTimes.length, passed: countFixesUpTo(route.fixTimes, this.clock.time) }
+    if (!route || route.vehicle !== index || !route.pointTimes) return null
+    return { total: route.pointTimes.length, passed: countPointsUpTo(route.pointTimes, this.clock.time) }
   }
 
   play() { this.clock.play(); this._dirty = true }

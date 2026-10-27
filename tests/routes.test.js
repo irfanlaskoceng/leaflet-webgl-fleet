@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { simplifySED } from '../src/playback/routeSimplify.js'
-import { ROUTE_STRIDE, buildRoutes, buildVehicleRoute, countFixesUpTo, tileSegments } from '../src/playback/routeBuilder.js'
+import { ROUTE_STRIDE, buildRoutes, buildVehicleRoute, countPointsUpTo, tileSegments } from '../src/playback/routeBuilder.js'
 import { createSyntheticSource } from '../src/playback/syntheticSource.js'
 import { mercatorWorld } from '../src/webgl/projection.js'
 
@@ -111,7 +111,7 @@ describe('buildRoutes', () => {
 
   it('samples sparser when the fleet would exceed the sample budget', () => {
     const sparse = buildRoutes(source, { start: T0, end: T0 + 60 * MIN, origin, maxSamples: 25 * 600 })
-    expect(sparse.stats.stride).toBeGreaterThanOrEqual(6) // 3600 fixes/vehicle -> <= 600 samples
+    expect(sparse.stats.stride).toBeGreaterThanOrEqual(6) // 3600 points/vehicle -> <= 600 samples
     expect(sparse.stats.samples).toBeLessThanOrEqual(25 * 600 + 25 * 20)
   })
 })
@@ -184,14 +184,14 @@ describe('route levels of detail and spatial tiles', () => {
   })
 })
 
-describe('countFixesUpTo', () => {
-  it('counts fixes at or before a time', () => {
+describe('countPointsUpTo', () => {
+  it('counts points at or before a time', () => {
     const times = new Float64Array([1000, 2000, 3000, 6000])
-    expect(countFixesUpTo(times, 0)).toBe(0)
-    expect(countFixesUpTo(times, 1000)).toBe(1)
-    expect(countFixesUpTo(times, 2500)).toBe(2)
-    expect(countFixesUpTo(times, 6000)).toBe(4)
-    expect(countFixesUpTo(times, 9e9)).toBe(4)
+    expect(countPointsUpTo(times, 0)).toBe(0)
+    expect(countPointsUpTo(times, 1000)).toBe(1)
+    expect(countPointsUpTo(times, 2500)).toBe(2)
+    expect(countPointsUpTo(times, 6000)).toBe(4)
+    expect(countPointsUpTo(times, 9e9)).toBe(4)
   })
 })
 
@@ -202,40 +202,40 @@ describe('buildVehicleRoute (full resolution, one vehicle)', () => {
   const end = T0 + 60 * MIN
   const v = 4
   const route = buildVehicleRoute(source, v, { start, end, origin, gapMs: 30000 })
-  const chunk = source.generate(start, end) // the same fixes the playback uses
+  const chunk = source.generate(start, end) // the same points the playback uses
   const a = chunk.offsets[v]
   const b = chunk.offsets[v + 1]
   const segs = Array.from({ length: route.stats.segments }, (_, i) => Array.from(route.segments.subarray(i * ROUTE_STRIDE, (i + 1) * ROUTE_STRIDE)))
     .sort((x, y) => x[4] - y[4])
 
-  it('lists every fix time, so the fixes passed at any playback time can be counted', () => {
-    expect(Array.from(route.fixTimes)).toEqual(Array.from(chunk.ts.subarray(a, b)))
+  it('lists every point time, so the points passed at any playback time can be counted', () => {
+    expect(Array.from(route.pointTimes)).toEqual(Array.from(chunk.ts.subarray(a, b)))
     const mid = chunk.ts[a + 100]
-    expect(countFixesUpTo(route.fixTimes, mid)).toBe(101)
+    expect(countPointsUpTo(route.pointTimes, mid)).toBe(101)
   })
 
-  it('keeps every recorded fix: no sampling, no simplification', () => {
-    expect(route.stats.fixes).toBe(b - a)
-    // Without gaps, n fixes give n - 1 segments; each gap removes one.
-    expect(route.stats.segments).toBe(route.stats.fixes - 1 - route.stats.gaps)
+  it('keeps every recorded point: no sampling, no simplification', () => {
+    expect(route.stats.points).toBe(b - a)
+    // Without gaps, n points give n - 1 segments; each gap removes one.
+    expect(route.stats.segments).toBe(route.stats.points - 1 - route.stats.gaps)
     expect(segs.every((s) => s[8] === v)).toBe(true)
   })
 
-  it('segment endpoints are exactly the recorded fixes (time and position)', () => {
+  it('segment endpoints are exactly the recorded points (time and position)', () => {
     const o = mercatorWorld(origin.lat, origin.lng, {})
-    const fixes = Array.from({ length: b - a }, (_, j) => {
+    const points = Array.from({ length: b - a }, (_, j) => {
       const w = mercatorWorld(chunk.lat[a + j] / 1e7, chunk.lng[a + j] / 1e7, {})
       return { t: (chunk.ts[a + j] - start) / 1000, x: w.wx - o.wx, y: w.wy - o.wy }
     })
     let j = 0
     for (const s of segs) {
-      while (j < fixes.length && fixes[j].t < s[4] - 1e-3) j++
-      const f = fixes[j]
+      while (j < points.length && points[j].t < s[4] - 1e-3) j++
+      const f = points[j]
       expect(Math.abs(f.t - s[4])).toBeLessThan(1e-3) // float32 seconds
-      expect(s[0]).toBe(Math.fround(f.x)) // the fix itself, not an approximation
+      expect(s[0]).toBe(Math.fround(f.x)) // the point itself, not an approximation
       expect(s[1]).toBe(Math.fround(f.y))
-      const next = fixes[j + 1]
-      expect(Math.abs(next.t - s[5])).toBeLessThan(1e-3) // ends at the very next fix
+      const next = points[j + 1]
+      expect(Math.abs(next.t - s[5])).toBeLessThan(1e-3) // ends at the very next point
       expect(s[2]).toBe(Math.fround(next.x))
     }
   })

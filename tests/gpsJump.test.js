@@ -14,13 +14,13 @@ describe('createGpsJumpSimulator', () => {
   it('only adds bounded noise when no jump happens', () => {
     const sim = createGpsJumpSimulator({ jumpRate: 0, noiseM: 3 })
     for (let i = 0; i < 200; i++) {
-      const fix = sim.report('a', JKT.lat, JKT.lng)
-      expect(fix.event).toBeNull()
-      expect(distanceMeters(JKT, fix)).toBeLessThanOrEqual(3 * Math.SQRT2 + 1e-6)
+      const point = sim.report('a', JKT.lat, JKT.lng)
+      expect(point.event).toBeNull()
+      expect(distanceMeters(JKT, point)).toBeLessThanOrEqual(3 * Math.SQRT2 + 1e-6)
     }
   })
 
-  it('a spike affects exactly one fix and then reports its end', () => {
+  it('a spike affects exactly one point and then reports its end', () => {
     const sim = createGpsJumpSimulator({ jumpRate: 0, noiseM: 0 })
     sim.forceJump('a', 'spike', 250)
     const first = sim.report('a', JKT.lat, JKT.lng)
@@ -35,14 +35,14 @@ describe('createGpsJumpSimulator', () => {
   it('a hold keeps the same offset for its whole duration', () => {
     const sim = createGpsJumpSimulator({ jumpRate: 0, noiseM: 0, holdMinTicks: 4, holdMaxTicks: 4 })
     sim.forceJump('a', 'hold', 400)
-    const fixes = Array.from({ length: 5 }, () => sim.report('a', JKT.lat, JKT.lng))
-    expect(fixes[0].event?.kind).toBe('start')
-    for (const f of fixes.slice(0, 4)) {
+    const points = Array.from({ length: 5 }, () => sim.report('a', JKT.lat, JKT.lng))
+    expect(points[0].event?.kind).toBe('start')
+    for (const f of points.slice(0, 4)) {
       expect(distanceMeters(JKT, f)).toBeCloseTo(400, 0)
-      expect(f.lat).toBeCloseTo(fixes[0].lat, 12)
+      expect(f.lat).toBeCloseTo(points[0].lat, 12)
     }
-    expect(fixes[4].event?.kind).toBe('end')
-    expect(distanceMeters(JKT, fixes[4])).toBeCloseTo(0, 6)
+    expect(points[4].event?.kind).toBe('end')
+    expect(distanceMeters(JKT, points[4])).toBeCloseTo(0, 6)
   })
 
   it('jumps start at roughly the configured rate and are counted', () => {
