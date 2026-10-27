@@ -342,24 +342,28 @@ export function createSyntheticSource({
     return n
   }
 
-  // Generates all points in [start, end) for every vehicle (synchronously).
-  function generate(start, end) {
-    const counts = new Uint32Array(vehicleCount)
+  // Generates all points in [start, end) for every vehicle (synchronously), or
+  // for the vehicles listed in `only` (indices), in that order.
+  function generate(start, end, only = null) {
+    const list = only ?? Array.from({ length: vehicleCount }, (_, v) => v)
+    const n = list.length
+    const counts = new Uint32Array(n)
     // First pass: count points so arrays are allocated exactly once.
-    for (let v = 0; v < vehicleCount; v++) {
+    for (let slot = 0; slot < n; slot++) {
+      const v = list[slot]
       const p = params[v]
-      let n = 0
+      let count = 0
       const first = Math.ceil((start - startTime - p.sampleOffsetMs) / sampleMs)
       for (let k = Math.max(0, first); ; k++) {
         const t = startTime + p.sampleOffsetMs + k * sampleMs
         if (t >= end) break
-        if (!inGap(p, (t - startTime) / 1000)) n++
+        if (!inGap(p, (t - startTime) / 1000)) count++
       }
-      counts[v] = n
+      counts[slot] = count
     }
-    const offsets = new Uint32Array(vehicleCount + 1)
-    for (let v = 0; v < vehicleCount; v++) offsets[v + 1] = offsets[v] + counts[v]
-    const total = offsets[vehicleCount]
+    const offsets = new Uint32Array(n + 1)
+    for (let slot = 0; slot < n; slot++) offsets[slot + 1] = offsets[slot] + counts[slot]
+    const total = offsets[n]
     const ts = new Float64Array(total)
     const lat = new Int32Array(total)
     const lng = new Int32Array(total)
@@ -367,16 +371,17 @@ export function createSyntheticSource({
     const speed = new Uint16Array(total)
 
     const prev = {
-      ts: new Float64Array(vehicleCount).fill(NaN),
-      lat: new Int32Array(vehicleCount),
-      lng: new Int32Array(vehicleCount),
-      heading: new Uint16Array(vehicleCount),
-      speed: new Uint16Array(vehicleCount),
+      ts: new Float64Array(n).fill(NaN),
+      lat: new Int32Array(n),
+      lng: new Int32Array(n),
+      heading: new Uint16Array(n),
+      speed: new Uint16Array(n),
     }
 
-    for (let v = 0; v < vehicleCount; v++) {
+    for (let slot = 0; slot < n; slot++) {
+      const v = list[slot]
       const p = params[v]
-      let i = offsets[v]
+      let i = offsets[slot]
       const first = Math.ceil((start - startTime - p.sampleOffsetMs) / sampleMs)
       for (let k = Math.max(0, first); ; k++) {
         const t = startTime + p.sampleOffsetMs + k * sampleMs
@@ -392,14 +397,14 @@ export function createSyntheticSource({
       }
       const before = lastPointBefore(v, start)
       if (before) {
-        prev.ts[v] = before.t
-        prev.lat[v] = before.lat
-        prev.lng[v] = before.lng
-        prev.heading[v] = before.heading
-        prev.speed[v] = before.speed
+        prev.ts[slot] = before.t
+        prev.lat[slot] = before.lat
+        prev.lng[slot] = before.lng
+        prev.heading[slot] = before.heading
+        prev.speed[slot] = before.speed
       }
     }
-    return { start, end, vehicleCount, offsets, ts, lat, lng, heading, speed, prev }
+    return { start, end, vehicleCount: n, offsets, ts, lat, lng, heading, speed, prev }
   }
 
   return {

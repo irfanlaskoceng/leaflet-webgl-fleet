@@ -270,7 +270,16 @@ export function buildVehicleRoute(source, vehicle, { start, end, origin, gapMs =
   const lng = new Float64Array(capacity)
   const ts = new Float64Array(capacity)
   const total = source.sampleTrack(vehicle, start, end, 1, lat, lng, ts)
+  return buildRouteFromTrack(vehicle, { lat, lng, ts, count: total }, { start, end, origin, gapMs, startedAt })
+}
 
+// Same as buildVehicleRoute(), from a track already in hand (e.g. fetched from
+// a backend): lat/lng in degrees and ts in ms, ascending, `count` entries. A ts
+// of NaN marks a gap; gaps are also found from time (> gapMs between points).
+export function buildRouteFromTrack(vehicle, { lat, lng, ts, count }, {
+  start, end, origin, gapMs = 30 * 1000, startedAt = Date.now(),
+} = {}) {
+  const total = count
   const o = mercatorWorld(origin.lat, origin.lng, { wx: 0, wy: 0 })
   const world = { wx: 0, wy: 0 }
   const writer = new SegmentWriter(total)

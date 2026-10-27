@@ -1,11 +1,13 @@
 <script setup>
 // Demo UI for the playback engine: timeline, speed, vehicle count, selected
 // vehicle inspector and diagnostics. History comes from the synthetic source
-// (a stand-in for a backend history API).
+// (a stand-in for a backend history API) or, in dev, from the HTTP source
+// talking to the mock API served by the Vite dev server (dev/mockHistoryApi.js).
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { PlaybackEngine } from '../playback/PlaybackEngine.js'
 import { createSyntheticSource } from '../playback/syntheticSource.js'
 import { createWorkerSyntheticSource } from '../playback/workerSource.js'
+import { createHttpSource, fetchVehicles } from '../playback/httpSource.js'
 import { STATE_TEXT, dateFormat, fmtTime } from './playbackText.js'
 
 const props = defineProps({
@@ -28,12 +30,21 @@ const ICONS = [
   { icon: '/icons/truck.png', size: [24, 38] },
   { icon: '/icons/bus.svg', size: [20, 38] },
 ]
+const ICON_BY_TYPE = { car: ICONS[0], truck: ICONS[1], bus: ICONS[2] }
+// Where history comes from. The HTTP option needs the dev server's mock API.
+const SOURCES = [
+  { value: 'worker', label: 'Sintetis (Worker)' },
+  { value: 'main', label: 'Sintetis (main thread)' },
+  ...(import.meta.env.DEV ? [{ value: 'http', label: 'HTTP /api (mock)' }] : []),
+]
+const API_BASE = '/api'
 const UI_INTERVAL_MS = 150 // refresh the Vue UI a few times per second, not every frame
 
 const vehicleCount = ref(100)
 const durationIndex = ref(1)
 const speed = ref(10)
-const useWorker = ref(true)
+const sourceMode = ref('worker')
+const sourceError = ref(null)
 const diag = ref(null)
 const selected = ref(null) // { index, id }
 const inspector = ref(null)
@@ -65,22 +76,57 @@ function chunkMsFor(count) {
   return Math.min(15 * 60 * 1000, Math.max(60 * 1000, Math.round(500000 / count) * 1000))
 }
 
-function build() {
-  const wasPlaying = engine?.clock.playing ?? false
-  const time = engine?.clock.time
-  engine?.destroy()
-  const count = vehicleCount.value
-  const start = DAY_START
-  const end = DAY_START + DURATIONS[durationIndex.value].ms
+// Synthetic source and vehicle list, generated locally.
+function syntheticSetup(count, start) {
   const sourceOptions = { vehicleCount: count, seed: 2026, center: CENTER, startTime: start }
-  // Build/decode chunks in a Web Worker so the map never stalls (fallback: main thread).
-  const source = useWorker.value && typeof Worker !== 'undefined'
+  // Build chunks in a Web Worker so the map never stalls (or on the main thread to compare).
+  const source = sourceMode.value === 'worker' && typeof Worker !== 'undefined'
     ? createWorkerSyntheticSource(sourceOptions)
     : createSyntheticSource(sourceOptions)
   const vehicles = Array.from({ length: count }, (_, i) => ({
     id: `PB-${String(i + 1).padStart(5, '0')}`,
     ...ICONS[i % ICONS.length],
   }))
+  return { source, vehicles }
+}
+
+// HTTP source: vehicle list from GET /vehicles, history from the API. The mock
+// API takes `count` as its fleet filter; a real backend would take e.g. a fleet id.
+async function httpSetup(count) {
+  const query = { count }
+  const list = await fetchVehicles({ baseUrl: API_BASE, query })
+  const source = createHttpSource({ baseUrl: API_BASE, vehicleIds: list.map((v) => v.id), query })
+  const vehicles = list.map((v) => ({
+    id: v.id,
+    ...(typeof v.name === 'string' && v.name ? { name: v.name } : {}),
+    ...(ICON_BY_TYPE[v.type] ?? ICONS[0]),
+  }))
+  return { source, vehicles }
+}
+
+let buildToken = 0
+async function build() {
+  const token = ++buildToken
+  const wasPlaying = engine?.clock.playing ?? false
+  const time = engine?.clock.time
+  engine?.destroy()
+  engine = null
+  selected.value = null
+  inspector.value = null
+  routeStatus.value = { building: false, stats: null, error: null }
+  sourceError.value = null
+  const count = vehicleCount.value
+  const start = DAY_START
+  const end = DAY_START + DURATIONS[durationIndex.value].ms
+  let setup
+  try {
+    setup = sourceMode.value === 'http' ? await httpSetup(count) : syntheticSetup(count, start)
+  } catch (error) {
+    if (token === buildToken) sourceError.value = error.message
+    return
+  }
+  if (token !== buildToken) { setup.source.destroy?.(); return } // superseded while loading
+  const { source, vehicles } = setup
   engine = new PlaybackEngine({
     layer: props.layer, source, vehicles, start, end,
     chunkMs: chunkMsFor(count),
@@ -91,9 +137,6 @@ function build() {
   engine.start({ lat: CENTER[0], lng: CENTER[1] })
   if (wasPlaying) engine.play()
   if (import.meta.env.DEV) window.__playback = engine
-  selected.value = null
-  inspector.value = null
-  routeStatus.value = { building: false, stats: null, error: null }
 }
 
 // Loads the selected vehicle's exact route (every point over the range).
@@ -128,7 +171,7 @@ function onFrame(d) {
 }
 
 function onSlider(event) {
-  engine.seek(Number(event.target.value))
+  engine?.seek(Number(event.target.value))
 }
 
 function selectVehicle({ id }) {
@@ -153,7 +196,7 @@ watch(routeMarker, (v) => props.layer.setRouteOptions(
   v === 'none' ? { arrows: 'none' } : { arrows: 'all', arrowShape: v, arrowIcon: ROUTE_ARROW_ICON },
 ), { immediate: true })
 watch([routeMode, selected], syncRoute)
-watch([vehicleCount, durationIndex, useWorker], build)
+watch([vehicleCount, durationIndex, sourceMode], build)
 
 onMounted(() => {
   build()
@@ -193,10 +236,10 @@ defineExpose({ engine: () => engine, vehicleInfo })
 <template>
   <section class="playback" aria-label="Playback history kendaraan">
     <div class="playback__row">
-      <button class="primary playback__play" type="button" @click="engine.toggle()">
+      <button class="primary playback__play" type="button" @click="engine?.toggle()">
         {{ diag?.playing ? '⏸ Pause' : '▶ Play' }}
       </button>
-      <button type="button" @click="engine.stop()">⏹ Stop</button>
+      <button type="button" @click="engine?.stop()">⏹ Stop</button>
       <div class="playback__time">
         <strong>{{ diag ? fmtTime(diag.time) : '--:--:--' }}</strong>
         <span>{{ diag ? dateFormat.format(diag.time) : '' }} WIB</span>
@@ -240,12 +283,16 @@ defineExpose({ engine: () => engine, vehicleInfo })
           <option v-for="m in MARKERS" :key="m.value" :value="m.value">{{ m.label }}</option>
         </select>
       </label>
-      <label title="Bangun/decode chunk history di Web Worker agar peta tidak tersendat">
-        <input v-model="useWorker" type="checkbox"> Decode di Worker
+      <label title="Sumber history: sintetis (Worker atau main thread), atau API HTTP (mock di server dev)">Sumber data
+        <select v-model="sourceMode">
+          <option v-for="s in SOURCES" :key="s.value" :value="s.value">{{ s.label }}</option>
+        </select>
       </label>
+      <span v-if="sourceError" class="playback__loading">sumber data gagal: {{ sourceError }}</span>
       <span v-if="routeStatus.building" class="playback__loading">membangun rute…</span>
       <span v-else-if="routeStatus.error" class="playback__loading">rute gagal: {{ routeStatus.error }}</span>
       <span v-if="diag?.pending" class="playback__loading">memuat history… ({{ diag.pending }} chunk)</span>
+      <span v-if="diag?.failures" class="playback__loading">gagal memuat chunk: {{ diag.failures }}× (dicoba ulang)</span>
       <button class="playback__close" type="button" @click="emit('close')">Keluar playback</button>
     </div>
 
