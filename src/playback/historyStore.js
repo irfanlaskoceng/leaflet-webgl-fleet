@@ -6,19 +6,18 @@
 //   before behind); requests that fall out of the window are aborted.
 // - A memory budget evicts the least recently used chunks outside the window.
 // - sample() finds the points around a time (cursor + binary search) and
-//   interpolates, including across chunk boundaries. Each chunk carries the
-//   last point before its start per vehicle, so it never needs the chunk before.
+//   interpolates, including across chunk boundaries. Each chunk carries, per
+//   vehicle, the last point before its start ("prev") and the first point at or
+//   after its end ("next"), so it never needs another chunk: a vehicle crossing a
+//   long signal gap moves smoothly even while the chunks around it load.
 import { COORD_SCALE, HEADING_SCALE, SPEED_SCALE } from './syntheticSource.js'
 import { STATE, classifySegment, lerpAngle, seekIndex } from './interpolate.js'
 
 const RETRY_AFTER_MS = 2000
 
-// How far ahead (in chunks) sample() looks for a vehicle's next point.
-const MAX_CHUNKS_AHEAD = 16
-
 export class HistoryStore {
   constructor({
-    source, // { vehicleCount, fetchChunk(start, end, signal) }
+    source, // { vehicleCount, fetchChunk(start, end, signal) } → chunk with prev and next
     start,
     end,
     chunkMs = 5 * 60 * 1000,
@@ -121,9 +120,16 @@ export class HistoryStore {
       (data) => {
         if (this._pending.get(k) !== controller) return // aborted or superseded
         this._pending.delete(k)
+        if (!data?.prev || !data?.next) {
+          // A chunk without prev/next would show vehicles frozen across signal gaps.
+          this._failedAt.set(k, performance.now())
+          this.stats.failures++
+          this.stats.lastError = new Error('Chunk history tidak menyertakan prev/next.')
+          return
+        }
         this._failedAt.delete(k)
         const columns = (c) => c.ts.byteLength + c.lat.byteLength + c.lng.byteLength + c.heading.byteLength + c.speed.byteLength
-        const bytes = columns(data) + columns(data.prev) + data.offsets.byteLength
+        const bytes = columns(data) + columns(data.prev) + columns(data.next) + data.offsets.byteLength
         const points = data.ts.length
         this._chunks.set(k, { k, data, bytes, points, lastUsed: performance.now() })
         this._bytes += bytes
@@ -200,24 +206,16 @@ export class HistoryStore {
     const heading0 = d0.heading[i0] / HEADING_SCALE
     const speed0 = d0.speed[i0] / SPEED_SCALE
 
-    // Point after t (possibly the first one of the next chunk).
+    // Point after t: the next one in this chunk, else the chunk's "first point at
+    // or after its end" (which may be several chunks ahead after a signal gap).
     let d1 = null
     let i1 = -1
-    let searchedTo = k // last chunk known to hold no next point
-    let waiting = false // the next point may be in a chunk that is not loaded yet
     if (i + 1 < b) {
       d1 = d
       i1 = i + 1
-    } else {
-      // Nothing more in this chunk. The next point may be several chunks ahead
-      // (long signal loss): look through the following chunks already loaded.
-      for (let kk = k + 1; kk < this.chunkCount && kk <= k + MAX_CHUNKS_AHEAD; kk++) {
-        const next = this._chunks.get(kk)
-        if (!next) { waiting = true; break }
-        const na = next.data.offsets[v]
-        if (next.data.offsets[v + 1] > na) { d1 = next.data; i1 = na; break }
-        searchedTo = kk
-      }
+    } else if (!Number.isNaN(d.next.ts[v])) {
+      d1 = d.next
+      i1 = v
     }
 
     const hold = (state) => {
@@ -229,14 +227,8 @@ export class HistoryStore {
       return state
     }
 
-    if (!d1) {
-      // No following point in the range at all: the data has ended.
-      if (searchedTo === this.chunkCount - 1 || t >= this.end) return hold(STATE.ENDED)
-      // Silent for longer than the (optional) gap threshold.
-      if (t - t0 > this.options.gapMs) return hold(STATE.GAP)
-      if (waiting) return hold(STATE.MOVING) // the next point's chunk is still loading
-      return hold(STATE.GAP) // no point within MAX_CHUNKS_AHEAD chunks
-    }
+    // No later point at all: the vehicle's data has ended.
+    if (!d1) return hold(STATE.ENDED)
 
     const t1 = d1.ts[i1]
     const speed1 = d1.speed[i1] / SPEED_SCALE

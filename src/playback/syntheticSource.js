@@ -11,10 +11,11 @@
 //   { start, end, vehicleCount, offsets: Uint32Array(n + 1),
 //     ts: Float64Array, lat: Int32Array (deg * 1e7), lng: Int32Array,
 //     heading: Uint16Array (deg * 100), speed: Uint16Array (km/h * 100),
-//     prev: { ts, lat, lng, heading, speed } }
+//     prev: { ts, lat, lng, heading, speed }, next: { … } }
 // Points of vehicle v are at indices offsets[v] .. offsets[v + 1] - 1, sorted by time.
-// `prev` holds, per vehicle, the last point before `start` (ts = NaN if none), so a
-// chunk can be interpolated on its own even when a signal gap spans earlier chunks.
+// `prev` holds, per vehicle, the last point before `start` and `next` the first point
+// at or after `end` (ts = NaN if none), so a chunk can be interpolated on its own
+// even when a signal gap spans earlier or later chunks.
 
 const METERS_PER_DEG = 111320
 export const COORD_SCALE = 1e7
@@ -315,6 +316,18 @@ export function createSyntheticSource({
     return null
   }
 
+  // First point of vehicle v at or after time t (walks forward over a gap).
+  function firstPointAtOrAfter(v, t) {
+    const p = params[v]
+    const maxSteps = Math.ceil((p.gapDurationS * 1000) / sampleMs) + 2
+    let k = Math.max(0, Math.ceil((t - startTime - p.sampleOffsetMs) / sampleMs))
+    for (let step = 0; step < maxSteps; step++, k++) {
+      const f = pointAt(v, k)
+      if (f) return f
+    }
+    return null
+  }
+
   // Every `stride`-th point of vehicle v in [start, end), for building routes.
   // Writes lat/lng (degrees) and ts; a signal gap is marked by ts = NaN so the
   // route can be broken there. Returns the number of entries written.
@@ -370,12 +383,21 @@ export function createSyntheticSource({
     const heading = new Uint16Array(total)
     const speed = new Uint16Array(total)
 
-    const prev = {
+    const single = () => ({
       ts: new Float64Array(n).fill(NaN),
       lat: new Int32Array(n),
       lng: new Int32Array(n),
       heading: new Uint16Array(n),
       speed: new Uint16Array(n),
+    })
+    const prev = single()
+    const next = single()
+    const put = (target, slot, f) => {
+      target.ts[slot] = f.t
+      target.lat[slot] = f.lat
+      target.lng[slot] = f.lng
+      target.heading[slot] = f.heading
+      target.speed[slot] = f.speed
     }
 
     for (let slot = 0; slot < n; slot++) {
@@ -396,15 +418,11 @@ export function createSyntheticSource({
         i++
       }
       const before = lastPointBefore(v, start)
-      if (before) {
-        prev.ts[slot] = before.t
-        prev.lat[slot] = before.lat
-        prev.lng[slot] = before.lng
-        prev.heading[slot] = before.heading
-        prev.speed[slot] = before.speed
-      }
+      if (before) put(prev, slot, before)
+      const after = firstPointAtOrAfter(v, end)
+      if (after) put(next, slot, after)
     }
-    return { start, end, vehicleCount: n, offsets, ts, lat, lng, heading, speed, prev }
+    return { start, end, vehicleCount: n, offsets, ts, lat, lng, heading, speed, prev, next }
   }
 
   return {

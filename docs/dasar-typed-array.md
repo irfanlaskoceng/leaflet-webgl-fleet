@@ -1,6 +1,6 @@
 # Dasar-dasar: byte, angka, dan typed array
 
-> Urutan baca **3 dari 6**. Panduan lengkap ada di [docs/README.md](README.md).
+> Urutan baca **3 dari 8**. Panduan lengkap ada di [docs/README.md](README.md).
 
 Dokumen ini menjelaskan **konsep dasar** yang dipakai di seluruh kode realtime dan playback,
 supaya tidak salah paham saat membaca [indeks-data.md](indeks-data.md),
@@ -413,6 +413,7 @@ Number.isNaN(NaN)      // true   ✓ cara yang benar
 
 Di proyek ini `NaN` dipakai sebagai tanda "tidak ada":
 - `prevTs[v] = NaN`: kendaraan tidak punya titik sebelum potongan ini;
+- `nextTs[v] = NaN`: kendaraan tidak punya titik sesudah potongan ini, jadi datanya berakhir;
 - `_lastLat[v] = NaN`: kendaraan belum pernah dikirim ke peta, jadi perbandingan
   "apakah berubah?" pasti bernilai *berubah*.
 

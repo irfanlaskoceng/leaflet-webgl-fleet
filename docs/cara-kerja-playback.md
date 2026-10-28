@@ -1,6 +1,6 @@
 # Cara kerja playback
 
-> Urutan baca **2 dari 6**. Panduan lengkap ada di [docs/README.md](README.md).
+> Urutan baca **2 dari 8**. Panduan lengkap ada di [docs/README.md](README.md).
 
 Dokumen ini menjelaskan **gambaran besar** playback: bagian-bagiannya, tugas masing-masing,
 dan apa yang terjadi di setiap frame. Detail teknisnya (typed array, indeks, format data)
@@ -145,7 +145,9 @@ Langkahnya (`historyStore.sample()`):
 | Memuat (`loading`) | potongan datanya belum selesai diunduh | posisi terakhir dipertahankan |
 
 **Kalau sinyal hilang,** kendaraan digerakkan lurus dari titik terakhir sebelum sinyal hilang ke
-titik pertama setelah sinyal kembali. Titik sesudahnya bisa dicari sampai 16 potongan ke depan.
+titik pertama setelah sinyal kembali. Setiap potongan membawa titik terakhir **sebelum** dan titik
+pertama **sesudah** potongan itu (`prev` dan `next`), jadi kendaraan selalu tahu dari mana dan
+ke mana ia bergerak, walaupun potongan lain belum dimuat.
 
 Cara mencari kedua titik itu dengan cepat (pencarian biner dan kursor per kendaraan)
 dijelaskan di [indeks-data.md bagian 4.5](indeks-data.md#45-mencari-titik-di-sekitar-waktu-sekarang-sample).

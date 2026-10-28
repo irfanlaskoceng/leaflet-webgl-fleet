@@ -251,10 +251,13 @@ function tableSource(rows, vehicleCount = 1) {
         heading: Uint16Array.from(list, (r) => (r ? Math.round(r.heading * 100) : 0)),
         speed: Uint16Array.from(list, (r) => (r ? Math.round(r.speed * 100) : 0)),
       })
-      // Last point before `start` per vehicle, like a history API should return.
+      // Last point before `start` and first point at or after `end` per vehicle,
+      // like a history API should return.
       const prev = Array.from({ length: vehicleCount }, (_, v) =>
         rows.filter((r) => r.v === v && r.t < start).sort((a, b) => b.t - a.t)[0] ?? null)
-      return Promise.resolve({ start, end, vehicleCount, offsets, ...columns(sel), prev: columns(prev) })
+      const next = Array.from({ length: vehicleCount }, (_, v) =>
+        rows.filter((r) => r.v === v && r.t >= end).sort((a, b) => a.t - b.t)[0] ?? null)
+      return Promise.resolve({ start, end, vehicleCount, offsets, ...columns(sel), prev: columns(prev), next: columns(next) })
     },
   }
 }
@@ -365,40 +368,83 @@ describe('gaps spanning several chunks', () => {
     expect(out.lat).toBeCloseTo(2, 6)
   })
 
-  it('by default (no gapMs) moves straight on to the next point, even several chunks ahead', async () => {
+  it('by default (no gapMs) moves smoothly to the next point, with only the current chunk loaded', async () => {
     const rows = [
       { v: 0, t: 500, lat: 2, lng: 2, heading: 0, speed: 30 },
       // no points for chunks 1-3 (signal lost)
       { v: 0, t: 45000, lat: 2.01, lng: 2, heading: 0, speed: 30 },
     ]
-    const store = new HistoryStore({ source: tableSource(rows), start: 0, end: 60000, chunkMs: 10000 })
-    for (let round = 0; round < 4; round++) { // two loads at a time: repeat until chunks 1-4 are in
-      store.require(15000, { aheadMs: 40000 })
-      await flush()
-    }
+    const source = tableSource(rows)
+    const store = new HistoryStore({ source, start: 0, end: 60000, chunkMs: 10000 })
     const out = {}
-    // Chunk 1 holds no point: the store finds the next one in chunk 4 and interpolates.
-    expect(store.sample(0, 22750, out)).toBe(STATE.MOVING)
-    expect(out.lat).toBeCloseTo(2.005, 6) // halfway in time between the two points
-    // While the chunk with the next point is not loaded yet, it waits at the last point.
-    const partial = new HistoryStore({ source: tableSource(rows), start: 0, end: 60000, chunkMs: 10000 })
-    partial.require(15000, { aheadMs: 0 })
+    // At every time in the gap, only that time's chunk is loaded: its prev/next
+    // carry both ends of the gap, so the vehicle never freezes and never jumps.
+    let lastLat = 2
+    for (const t of [1000, 9999, 10000, 15000, 22750, 30000, 39999, 40000, 44000]) {
+      store.require(t, { aheadMs: 0 })
+      await flush()
+      expect(store.sample(0, t, out)).toBe(STATE.MOVING)
+      expect(out.lat).toBeCloseTo(2 + 0.01 * (t - 500) / 44500, 9) // straight line, linear in time
+      expect(out.lat).toBeGreaterThanOrEqual(lastLat)
+      lastLat = out.lat
+    }
+    expect(source.calls).toEqual([0, 10000, 20000, 30000, 40000]) // never had to look ahead
+  })
+
+  it('ends at the last point when no later point exists, even with chunks still ahead', async () => {
+    const rows = [{ v: 0, t: 500, lat: 2, lng: 2, heading: 0, speed: 30 }]
+    const store = new HistoryStore({ source: tableSource(rows), start: 0, end: 60000, chunkMs: 10000 })
+    store.require(15000, { aheadMs: 0 })
     await flush()
-    expect(partial.sample(0, 15000, out)).toBe(STATE.MOVING)
+    const out = {}
+    expect(store.sample(0, 15000, out)).toBe(STATE.ENDED)
     expect(out.lat).toBeCloseTo(2, 6)
   })
 
-  it('synthetic chunks carry the last point before their start', () => {
+  it('rejects chunks without prev/next instead of freezing vehicles', async () => {
+    const source = { vehicleCount: 1, fetchChunk: () => Promise.resolve({ start: 0, end: 10, vehicleCount: 1, offsets: new Uint32Array(2) }) }
+    const store = new HistoryStore({ source, start: 0, end: 10, chunkMs: 10 })
+    store.require(0)
+    await flush()
+    expect(store.isLoaded(0)).toBe(false)
+    expect(store.stats.lastError.message).toMatch(/prev\/next/)
+  })
+
+  it('synthetic chunks carry the last point before their start and the first one after their end', () => {
     const source = createSyntheticSource({ vehicleCount: 30, seed: 3, startTime: T0, latencyMs: 0 })
     const a = source.generate(T0, T0 + 10 * MIN)
     const b = source.generate(T0 + 10 * MIN, T0 + 20 * MIN)
+    let checked = 0
     for (let v = 0; v < 30; v++) {
       const lastOfA = a.offsets[v + 1] - 1
-      if (lastOfA < a.offsets[v]) continue
+      const firstOfB = b.offsets[v]
+      if (lastOfA < a.offsets[v] || firstOfB >= b.offsets[v + 1]) continue
       expect(b.prev.ts[v]).toBe(a.ts[lastOfA])
       expect(b.prev.lat[v]).toBe(a.lat[lastOfA])
+      expect(a.next.ts[v]).toBe(b.ts[firstOfB])
+      expect(a.next.lng[v]).toBe(b.lng[firstOfB])
+      checked++
     }
+    expect(checked).toBeGreaterThan(20)
     expect(Number.isNaN(a.prev.ts[0])).toBe(true) // nothing before the very first point
+  })
+
+  it('synthetic next skips over a signal gap after the chunk end', () => {
+    const source = createSyntheticSource({ vehicleCount: 30, seed: 3, startTime: T0, latencyMs: 0 })
+    let found = 0
+    for (let m = 1; m < 120 && found < 3; m++) {
+      const end = T0 + m * MIN
+      const c = source.generate(end - MIN, end)
+      for (let v = 0; v < 30; v++) {
+        if (c.next.ts[v] - end <= 2000) continue // the usual case: the very next second
+        // A gap starts at the chunk end: next is the first point after it.
+        const after = source.generate(end, c.next.ts[v] + 1, [v])
+        expect(after.offsets[1]).toBe(1)
+        expect(after.ts[0]).toBe(c.next.ts[v])
+        found++
+      }
+    }
+    expect(found).toBeGreaterThan(0)
   })
 })
 

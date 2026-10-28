@@ -62,8 +62,10 @@ function strip(chunk, noHeading) {
   if (noHeading) {
     chunk.heading.fill(UNKNOWN)
     chunk.speed.fill(UNKNOWN)
-    chunk.prev.heading.fill(UNKNOWN)
-    chunk.prev.speed.fill(UNKNOWN)
+    for (const extra of [chunk.prev, chunk.next]) {
+      extra.heading.fill(UNKNOWN)
+      extra.speed.fill(UNKNOWN)
+    }
   }
   return chunk
 }

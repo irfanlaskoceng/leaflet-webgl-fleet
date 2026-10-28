@@ -5,7 +5,8 @@ label teks, klik/popup, follow, dan update parsial yang efisien. Ditulis dengan 
 `leaflet-webgl-markers`), dengan demo Vue 3.
 
 > **Dokumentasi mendalam** (cara kerja realtime dan playback, dasar typed array, koordinat dan WebGL, indeks data,
-> API history) ada di folder `docs/`. Mulailah dari **[docs/README.md](docs/README.md)**, yang menjelaskan urutan baca dan jalur singkat
+> API history, keputusan desain, status dan rencana) ada di folder `docs/`. Bug yang diketahui dan daftar sebelum
+> produksi ada di **[docs/status-dan-rencana.md](docs/status-dan-rencana.md)**. Mulailah dari **[docs/README.md](docs/README.md)**, yang menjelaskan urutan baca dan jalur singkat
 > untuk developer frontend, backend, dan non-teknis.
 
 ## Fitur
@@ -255,12 +256,13 @@ Cara kerjanya:
 - **Master clock**: waktu maju sebesar waktu nyata × kecepatan, jadi playback berjalan sama cepat di FPS berapa pun.
   Waktu saat tab tersembunyi tidak ikut diputar.
 - **Data kolom (typed array)** per chunk waktu: ±20 byte per titik (1 juta titik ≈ 20 MB), tanpa parsing JSON.
-  Setiap chunk juga membawa *titik GPS terakhir sebelum chunk dimulai* per kendaraan, jadi gap panjang tetap tertangani.
+  Setiap chunk juga membawa *titik GPS terakhir sebelum chunk dimulai* dan *titik pertama sesudah chunk berakhir* per
+  kendaraan, jadi setiap chunk bisa dipakai sendiri dan gap panjang tetap tertangani.
 - **Pemuatan bertahap**: chunk di sekitar waktu playback dimuat lebih dulu, lookahead bertambah sesuai kecepatan,
   request yang tidak relevan setelah seek dibatalkan, dan anggaran memori (default 256 MB) dijaga dengan LRU.
 - **Interpolasi**: cursor per kendaraan (binary search hanya saat seek), heading lewat busur terpendek,
   dan posisi dikunci saat kendaraan berhenti (tanpa getaran GPS). Saat sinyal hilang, kendaraan bergerak lurus
-  dari titik GPS terakhir ke titik berikutnya (dicari sampai beberapa chunk ke depan).
+  dari titik GPS terakhir ke titik berikutnya, mulus walaupun titik itu ada di chunk yang belum dimuat.
 - **Web Worker**: chunk sintetis dibangun di worker, sehingga peta tidak tersendat saat data baru datang. Respons
   HTTP (FLH1) cukup di-decode di main thread karena hanya memasang view ke byte respons, tanpa parsing.
 
@@ -444,6 +446,8 @@ docs/dasar-typed-array.md          dasar byte, typed array, dan presisi angka (3
 docs/dasar-koordinat-dan-webgl.md  dasar koordinat peta, proyeksi, dan WebGL (4)
 docs/indeks-data.md                cara data setiap kendaraan diindeks, realtime dan playback (5)
 docs/history-api.md                kontrak API history untuk tim backend (6)
+docs/keputusan-desain.md           keputusan penting, alasan, dan konsekuensinya (7)
+docs/status-dan-rencana.md         yang sudah jadi, bug, yang ditunda, sebelum produksi (8)
 tests/                  unit test Vitest
 ```
 

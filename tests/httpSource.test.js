@@ -14,7 +14,10 @@ function expectSameChunk(a, b) {
   expect(a.start).toBe(b.start)
   expect(a.end).toBe(b.end)
   for (const c of columns) expect(Array.from(a[c])).toEqual(Array.from(b[c]))
-  for (const c of ['ts', 'lat', 'lng', 'heading', 'speed']) expect(Array.from(a.prev[c])).toEqual(Array.from(b.prev[c]))
+  for (const c of ['ts', 'lat', 'lng', 'heading', 'speed']) {
+    expect(Array.from(a.prev[c])).toEqual(Array.from(b.prev[c]))
+    expect(Array.from(a.next[c])).toEqual(Array.from(b.next[c]))
+  }
 }
 
 describe('FLH1 binary format', () => {
@@ -48,6 +51,18 @@ describe('FLH1 binary format', () => {
       ;[ts[0], ts[1]] = [ts[1], ts[0]]
     }))).toThrow(/tidak urut/)
     expect(() => decodeHistory(corrupt((v) => v.setUint32(8, 13, true)))).toThrow(/ukuran|offsets/)
+    // next must be at or after "to".
+    const n = chunk.vehicleCount
+    const N = chunk.offsets[n]
+    expect(() => decodeHistory(corrupt((v, buf) => {
+      new Float64Array(buf, HEADER_BYTES + 8 * (N + n), n)[0] = chunk.end - 1
+    }))).toThrow(/next kendaraan 0/)
+  })
+
+  it('writes version 2 and the documented size (32 + 20 N + 44 n + 4 bytes)', () => {
+    const buf = encodeHistory(chunk)
+    expect(new DataView(buf).getUint16(4, true)).toBe(2)
+    expect(buf.byteLength).toBe(32 + 20 * chunk.offsets[chunk.vehicleCount] + 44 * chunk.vehicleCount + 4)
   })
 })
 
@@ -56,8 +71,10 @@ describe('fillUnknown (devices without heading/speed)', () => {
     const quiet = createSyntheticSource({ vehicleCount: 6, seed: 5, startTime: T0, latencyMs: 0, noiseM: 0 })
     const original = quiet.generate(T0 + 5 * MIN, T0 + 15 * MIN)
     const stripped = decodeHistory(encodeHistory(original), { fill: false })
-    stripped.heading.fill(UNKNOWN)
-    stripped.speed.fill(UNKNOWN)
+    for (const c of [stripped, stripped.prev, stripped.next]) {
+      c.heading.fill(UNKNOWN)
+      c.speed.fill(UNKNOWN)
+    }
     const filled = decodeHistory(encodeHistory(stripped)) // fill: true by default
     let compared = 0
     for (let v = 0; v < 6; v++) {
@@ -74,6 +91,8 @@ describe('fillUnknown (devices without heading/speed)', () => {
     }
     expect(compared).toBeGreaterThan(1000)
     expect(Array.from(filled.heading).includes(UNKNOWN)).toBe(false)
+    expect(Array.from(filled.next.heading).includes(UNKNOWN)).toBe(false)
+    expect(Array.from(filled.next.speed).includes(UNKNOWN)).toBe(false)
   })
 })
 

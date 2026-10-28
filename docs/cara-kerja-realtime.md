@@ -1,6 +1,6 @@
 # Cara kerja realtime
 
-> Urutan baca **1 dari 6**. Panduan lengkap ada di [docs/README.md](README.md).
+> Urutan baca **1 dari 8**. Panduan lengkap ada di [docs/README.md](README.md).
 
 Dokumen ini menjelaskan **gambaran besar** mode realtime: bagaimana posisi kendaraan dari
 server sampai tergambar di peta, dan kenapa tetap ringan untuk puluhan ribu kendaraan. Istilah

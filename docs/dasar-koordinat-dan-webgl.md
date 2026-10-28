@@ -1,6 +1,6 @@
 # Dasar-dasar: koordinat peta dan WebGL
 
-> Urutan baca **4 dari 6**. Panduan lengkap ada di [docs/README.md](README.md).
+> Urutan baca **4 dari 8**. Panduan lengkap ada di [docs/README.md](README.md).
 
 Dokumen ini menjelaskan dua hal yang dipakai di seluruh kode tampilan:
 

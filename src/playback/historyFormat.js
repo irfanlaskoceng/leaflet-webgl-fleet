@@ -3,25 +3,28 @@
 //
 // One response = the columnar chunk the playback uses (see syntheticSource.js):
 // GPS points of `vehicleCount` vehicles in [from, to), grouped by vehicle and
-// sorted by time, plus each vehicle's last point before `from` ("prev").
+// sorted by time, plus each vehicle's last point before `from` ("prev") and
+// first point at or after `to` ("next"), so a chunk can be interpolated on its
+// own across a signal gap in either direction.
 //
 // Layout (little-endian). Arrays are ordered by element size so every array
 // starts aligned and can be read as a typed-array view without copying:
 //   header (32 bytes):
-//     0  magic 'FLH1'      4  u16 version (1)   6 u16 flags (0)
+//     0  magic 'FLH1'      4  u16 version (2)   6 u16 flags (0)
 //     8  u32 vehicleCount  12 u32 pointCount
 //     16 f64 from (ms)     24 f64 to (ms)
-//   f64 ts[pointCount]          f64 prevTs[vehicleCount]   (NaN = no earlier point)
+//   f64 ts[pointCount]   f64 prevTs[vehicleCount] (NaN = no earlier point)
+//                        f64 nextTs[vehicleCount] (NaN = no later point)
 //   u32 offsets[vehicleCount+1]
-//   i32 lat[pointCount]         i32 lng[pointCount]        (degrees × 1e7)
-//   i32 prevLat[vehicleCount]   i32 prevLng[vehicleCount]
-//   u16 heading[pointCount]     u16 speed[pointCount]      (deg × 100, km/h × 100)
-//   u16 prevHeading[vehicleCount] u16 prevSpeed[vehicleCount]
+//   i32 lat[pointCount]  i32 lng[pointCount]      (degrees × 1e7)
+//   i32 prevLat, prevLng, nextLat, nextLng        [vehicleCount] each
+//   u16 heading[pointCount] u16 speed[pointCount] (deg × 100, km/h × 100)
+//   u16 prevHeading, prevSpeed, nextHeading, nextSpeed  [vehicleCount] each
 // UNKNOWN (0xFFFF) in heading/speed = not reported by the device; the decoder
 // derives it from the movement (fillUnknown).
 
 export const MAGIC = 'FLH1'
-export const VERSION = 1
+export const VERSION = 2
 export const HEADER_BYTES = 32
 export const UNKNOWN = 0xffff
 export const COORD_SCALE = 1e7
@@ -34,10 +37,12 @@ const MAX_POINTS = 100_000_000
 
 function layout(n, N) {
   const sections = [
-    ['ts', Float64Array, N], ['prevTs', Float64Array, n],
+    ['ts', Float64Array, N], ['prevTs', Float64Array, n], ['nextTs', Float64Array, n],
     ['offsets', Uint32Array, n + 1],
-    ['lat', Int32Array, N], ['lng', Int32Array, N], ['prevLat', Int32Array, n], ['prevLng', Int32Array, n],
-    ['heading', Uint16Array, N], ['speed', Uint16Array, N], ['prevHeading', Uint16Array, n], ['prevSpeed', Uint16Array, n],
+    ['lat', Int32Array, N], ['lng', Int32Array, N],
+    ['prevLat', Int32Array, n], ['prevLng', Int32Array, n], ['nextLat', Int32Array, n], ['nextLng', Int32Array, n],
+    ['heading', Uint16Array, N], ['speed', Uint16Array, N],
+    ['prevHeading', Uint16Array, n], ['prevSpeed', Uint16Array, n], ['nextHeading', Uint16Array, n], ['nextSpeed', Uint16Array, n],
   ]
   let offset = HEADER_BYTES
   const out = []
@@ -52,7 +57,8 @@ function layout(n, N) {
 
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
 
-// chunk: { start, end, vehicleCount, offsets, ts, lat, lng, heading, speed, prev: { ts, lat, lng, heading, speed } }
+// chunk: { start, end, vehicleCount, offsets, ts, lat, lng, heading, speed,
+//          prev: { ts, lat, lng, heading, speed }, next: { ts, lat, lng, heading, speed } }
 export function encodeHistory(chunk) {
   if (!littleEndian) throw new Error('encodeHistory membutuhkan platform little-endian.')
   const n = chunk.vehicleCount
@@ -71,6 +77,8 @@ export function encodeHistory(chunk) {
     ts: chunk.ts, prevTs: chunk.prev.ts, offsets: chunk.offsets,
     lat: chunk.lat, lng: chunk.lng, prevLat: chunk.prev.lat, prevLng: chunk.prev.lng,
     heading: chunk.heading, speed: chunk.speed, prevHeading: chunk.prev.heading, prevSpeed: chunk.prev.speed,
+    nextTs: chunk.next.ts, nextLat: chunk.next.lat, nextLng: chunk.next.lng,
+    nextHeading: chunk.next.heading, nextSpeed: chunk.next.speed,
   }
   for (const s of sections) new s.Type(buffer, s.offset, s.length).set(source[s.name].subarray(0, s.length))
   return buffer
@@ -109,14 +117,22 @@ export function decodeHistory(buffer, { fill = true } = {}) {
     }
     const p = a.prevTs[v]
     if (!Number.isNaN(p) && !(p < start)) fail(`prev kendaraan ${v} tidak sebelum "from"`)
+    const q = a.nextTs[v]
+    if (!Number.isNaN(q) && !(q >= end)) fail(`next kendaraan ${v} tidak pada/sesudah "to"`)
   }
   for (let i = 0; i < N; i++) {
     if (Math.abs(lat[i]) > 90 * COORD_SCALE || Math.abs(lng[i]) > 180 * COORD_SCALE) fail(`koordinat titik ${i} di luar jangkauan`)
     if (heading[i] !== UNKNOWN && heading[i] >= 360 * HEADING_SCALE) fail(`heading titik ${i} di luar 0-359.99`)
   }
+  for (let v = 0; v < n; v++) {
+    if (Number.isNaN(a.nextTs[v])) continue
+    if (Math.abs(a.nextLat[v]) > 90 * COORD_SCALE || Math.abs(a.nextLng[v]) > 180 * COORD_SCALE) fail(`koordinat next kendaraan ${v} di luar jangkauan`)
+    if (a.nextHeading[v] !== UNKNOWN && a.nextHeading[v] >= 360 * HEADING_SCALE) fail(`heading next kendaraan ${v} di luar 0-359.99`)
+  }
   const chunk = {
     start, end, vehicleCount: n, offsets, ts, lat, lng, heading, speed,
     prev: { ts: a.prevTs, lat: a.prevLat, lng: a.prevLng, heading: a.prevHeading, speed: a.prevSpeed },
+    next: { ts: a.nextTs, lat: a.nextLat, lng: a.nextLng, heading: a.nextHeading, speed: a.nextSpeed },
   }
   if (fill) fillUnknown(chunk)
   return chunk
@@ -130,7 +146,7 @@ const MOVING_M = 2 // below this, movement is GPS noise: keep the previous headi
 // for the last), speed = distance / time. A vehicle that barely moved keeps its
 // previous heading. Works in place.
 export function fillUnknown(chunk) {
-  const { offsets, ts, lat, lng, heading, speed, prev } = chunk
+  const { offsets, ts, lat, lng, heading, speed, prev, next } = chunk
   for (let v = 0; v < chunk.vehicleCount; v++) {
     const a = offsets[v]
     const b = offsets[v + 1]
@@ -161,6 +177,34 @@ export function fillUnknown(chunk) {
     }
     if (prev.heading[v] === UNKNOWN) prev.heading[v] = b > a ? heading[a] : 0
     if (prev.speed[v] === UNKNOWN) prev.speed[v] = 0
+    fillNext(chunk, v, lastHeading)
   }
   return chunk
+}
+
+// `next` (first point after the chunk): derived from the movement since the
+// vehicle's last point before it (the chunk's last point, else `prev`).
+function fillNext({ offsets, ts, lat, lng, prev, next }, v, lastHeading) {
+  if (next.heading[v] !== UNKNOWN && next.speed[v] !== UNKNOWN) return
+  const b = offsets[v + 1]
+  const from = b > offsets[v]
+    ? { ts: ts[b - 1], lat: lat[b - 1], lng: lng[b - 1] }
+    : { ts: prev.ts[v], lat: prev.lat[v], lng: prev.lng[v] }
+  let distance = 0
+  let dt = 0
+  let bearing = NaN
+  if (!Number.isNaN(next.ts[v]) && !Number.isNaN(from.ts)) {
+    const cos = Math.cos((from.lat / COORD_SCALE) * Math.PI / 180)
+    const dn = ((next.lat[v] - from.lat) / COORD_SCALE) * METERS_PER_DEG
+    const de = ((next.lng[v] - from.lng) / COORD_SCALE) * METERS_PER_DEG * cos
+    distance = Math.hypot(dn, de)
+    dt = (next.ts[v] - from.ts) / 1000
+    if (distance >= MOVING_M) bearing = ((Math.atan2(de, dn) * 180 / Math.PI) + 360) % 360
+  }
+  if (next.heading[v] === UNKNOWN) {
+    next.heading[v] = Number.isNaN(bearing) ? lastHeading : Math.round(bearing * HEADING_SCALE) % (360 * HEADING_SCALE)
+  }
+  if (next.speed[v] === UNKNOWN) {
+    next.speed[v] = dt > 0 && distance >= MOVING_M ? Math.min(UNKNOWN - 1, Math.round((distance / dt) * 3.6 * SPEED_SCALE)) : 0
+  }
 }

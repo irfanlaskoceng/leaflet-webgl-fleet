@@ -27,7 +27,7 @@ self.onmessage = ({ data }) => {
     try {
       const chunk = source.generate(data.start, data.end)
       const buffers = [chunk.offsets, chunk.ts, chunk.lat, chunk.lng, chunk.heading, chunk.speed,
-        chunk.prev.ts, chunk.prev.lat, chunk.prev.lng, chunk.prev.heading, chunk.prev.speed].map((a) => a.buffer)
+        ...['prev', 'next'].flatMap((k) => ['ts', 'lat', 'lng', 'heading', 'speed'].map((c) => chunk[k][c]))].map((a) => a.buffer)
       // Transfer (not copy) the typed arrays back.
       self.postMessage({ id: data.id, chunk }, buffers)
     } catch (error) {

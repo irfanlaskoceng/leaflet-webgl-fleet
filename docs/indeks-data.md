@@ -1,6 +1,6 @@
 # Indeks data: bagaimana aplikasi tahu data ini milik kendaraan yang mana
 
-> Urutan baca **5 dari 6**. Panduan lengkap ada di [docs/README.md](README.md).
+> Urutan baca **5 dari 8**. Panduan lengkap ada di [docs/README.md](README.md).
 
 Dokumen ini menjelaskan cara aplikasi **menemukan dan menyimpan data setiap kendaraan**, baik
 di mode **realtime** maupun **playback**. Penjelasannya bertahap, dari konsep dasar sampai
@@ -421,19 +421,26 @@ for (let i = c.offsets[v]; i < c.offsets[v + 1]; i++) {
 }
 ```
 
-### 4.4 Titik sebelum potongan (`prev`): indeksnya langsung `v`
+### 4.4 Titik sebelum dan sesudah potongan (`prev`, `next`): indeksnya langsung `v`
 
-Setiap potongan juga membawa titik terakhir **sebelum** potongan dimulai, satu per kendaraan.
+Setiap potongan juga membawa, untuk setiap kendaraan:
+- **`prev`**: titik terakhir **sebelum** potongan dimulai;
+- **`next`**: titik pertama **pada atau sesudah** potongan berakhir.
+
 Di sini tidak perlu `offsets`, karena setiap kendaraan pasti punya tepat satu nilai:
 
 ```js
 prev.ts  = [ 399231, 399118, 399526 ]      // indeks = v langsung
 prev.lat = [ -62566463, -62189162, -62372156 ]
+next.ts  = [ 405231, 405118, 405526 ]      // potongan berakhir di 405000
+next.lat = [ -62566438, -62189198, -62372188 ]
 
 prev.lat[2]   // titik sebelum potongan milik kendaraan 2
+next.lat[2]   // titik sesudah potongan milik kendaraan 2
 ```
 
-Kalau kendaraan belum pernah punya titik sebelumnya, `prev.ts[v]` bernilai `NaN`.
+Kalau kendaraan tidak punya titik sebelumnya, `prev.ts[v]` bernilai `NaN`. Kalau tidak punya
+titik sesudahnya, `next.ts[v]` bernilai `NaN`.
 
 ### 4.5 Mencari titik di sekitar waktu sekarang (`sample`)
 
@@ -465,7 +472,13 @@ Itu tanda untuk memakai titik `prev[1]` (399118) sebagai titik awal, dan indeks 
 titik sesudahnya.
 
 **Kasus khusus: titik terakhir kendaraan di potongan ini.**
-Titik sesudahnya dicari di potongan berikutnya (`k + 1`), di indeks `offsets[v]` potongan itu.
+Titik sesudahnya adalah `next[v]` (titik pertama sesudah potongan). Contohnya kendaraan 1 di
+`t` = 404500: `i` = 9 (404118), dan titik sesudahnya `next.ts[1]` = 405118. Potongan berikutnya
+tidak perlu dimuat, jadi kendaraan yang sinyalnya hilang melewati beberapa potongan tetap
+bergerak mulus.
+
+**Kasus khusus: kendaraan tanpa titik sama sekali di potongan ini** (`a` = `b`, misalnya sinyal
+hilang sepanjang potongan). Titik awalnya `prev[v]` dan titik sesudahnya `next[v]`.
 
 **Kursor: supaya tidak mencari dari nol setiap frame.**
 Playback berjalan maju sedikit demi sedikit, jadi titik yang dicari biasanya **sama atau
@@ -589,7 +602,7 @@ s._cursorIndex[0]                             // kursor pencarian kendaraan 0
 | Map id → marker, update realtime, picking | `src/webgl/WebGLLayer.js` |
 | Grid lokasi | `src/webgl/SpatialGrid.js` |
 | Slot GPU, stride, dirty | `src/webgl/InstanceBuffer.js` |
-| Potongan, `offsets`, `prev`, kursor, `sample` | `src/playback/historyStore.js` |
+| Potongan, `offsets`, `prev`/`next`, kursor, `sample` | `src/playback/historyStore.js` |
 | Pencarian titik (`seekIndex`) | `src/playback/interpolate.js` |
 | Array per kendaraan, jembatan ke layer | `src/playback/PlaybackEngine.js` |
 | Segmen rute, `pointTimes` | `src/playback/routeBuilder.js` |

@@ -6,10 +6,10 @@ konsep sudah dikenal sebelum dipakai di dokumen berikutnya.
 ## Prinsip urutannya
 
 ```
-  gambaran besar   →   dasar-dasar   →   detail cara kerja   →   kontrak dengan backend
-  (apa & kenapa)       (alatnya)         (bagaimana persisnya)    (aturan data dari luar)
-   1 realtime          3 typed array     5 indeks data            6 API history
-   2 playback          4 koordinat & WebGL
+  gambaran besar  →  dasar-dasar          →  detail cara kerja  →  kontrak dengan backend  →  konteks proyek
+  (apa & kenapa)     (alatnya)               (bagaimana persisnya)  (aturan data dari luar)    (kenapa begini & posisi sekarang)
+   1 realtime        3 typed array           5 indeks data          6 API history              7 keputusan desain
+   2 playback        4 koordinat & WebGL                                                       8 status dan rencana
 ```
 
 Jangan mulai dari detail. Tanpa gambaran besar, istilah seperti `offsets` atau "slot GPU"
@@ -29,6 +29,12 @@ detailnya membingungkan.
 | 4 | [dasar-koordinat-dan-webgl.md](dasar-koordinat-dan-webgl.md) | lat/lng → piksel, origin, zoom; GPU, shader, uniform, instancing, texture | ±40 menit |
 | 5 | [indeks-data.md](indeks-data.md) | cara aplikasi menemukan data setiap kendaraan, di realtime dan playback | ±30 menit |
 | 6 | [history-api.md](history-api.md) | endpoint, format biner FLH1 byte demi byte, contoh kode backend | ±30 menit |
+| 7 | [keputusan-desain.md](keputusan-desain.md) | 18 keputusan penting: alasan, konsekuensi, dan kapan ditinjau ulang | ±25 menit |
+| 8 | [status-dan-rencana.md](status-dan-rencana.md) | yang sudah jadi, bug yang diketahui, yang ditunda, daftar sebelum produksi, urutan kerja berikutnya | ±10 menit |
+
+Dokumen 7 dan 8 juga berguna dibaca **lebih awal sekilas**. Status dan rencana menunjukkan
+bagian mana yang masih berubah, dan keputusan desain menjawab pertanyaan "kenapa tidak
+memakai X saja?" yang biasanya muncul saat membaca dokumen 1–6.
 
 Setelah itu, baca **kodenya** dengan urutan berikut:
 
@@ -43,7 +49,7 @@ Setelah itu, baca **kodenya** dengan urutan berikut:
 | 7 | `src/webgl/WebGLLayer.js` | alur realtime lengkap (dokumen 1). File terbesar, jadi dibaca terakhir di bagian realtime. |
 | 8 | `src/playback/clock.js` | jam playback (dokumen 2, bagian 2) |
 | 9 | `src/playback/interpolate.js` | status kendaraan dan `seekIndex` (dokumen 5, bagian 4.5) |
-| 10 | `src/playback/historyStore.js` | potongan waktu, `offsets`, `prev`, `sample()` (dokumen 2 bagian 3–4, dokumen 5 bagian 4) |
+| 10 | `src/playback/historyStore.js` | potongan waktu, `offsets`, `prev`/`next`, `sample()` (dokumen 2 bagian 3–4, dokumen 5 bagian 4) |
 | 11 | `src/playback/PlaybackEngine.js` | satu frame playback (dokumen 2, bagian 5) |
 | 12 | `src/playback/historyFormat.js`, `src/playback/httpSource.js` | format FLH1 dan API (dokumen 6) |
 
@@ -57,8 +63,9 @@ Setelah itu, baca **kodenya** dengan urutan berikut:
 2. [dasar-typed-array.md](dasar-typed-array.md) bagian 1, 4, 5.2, 6, dan 8: angka bulat,
    pembulatan, koordinat ×10⁷, view byte, dan little-endian.
 3. [indeks-data.md](indeks-data.md) bagian 4.1, 4.3, 4.4, dan 7: urutan kendaraan, `offsets`,
-   `prev`, dan aturan yang harus dijaga.
+   `prev`/`next`, dan aturan yang harus dijaga.
 4. [history-api.md](history-api.md) **seluruhnya**, termasuk daftar periksa di bagian 9.
+5. [keputusan-desain.md](keputusan-desain.md) KD-08 sampai KD-11: alasan di balik format data.
 
 **Developer frontend yang hanya memakai layer realtime** (tanpa playback):
 1. README utama, bagian *Penggunaan dasar* sampai *Performa*.
@@ -75,8 +82,11 @@ Setelah itu, baca **kodenya** dengan urutan berikut:
 
 **Non-teknis** (product, manajer):
 1. README utama, bagian *Fitur* dan *Batasan*.
-2. [cara-kerja-realtime.md](cara-kerja-realtime.md) bagian 1 dan 13.
-3. [cara-kerja-playback.md](cara-kerja-playback.md) bagian 1, 4, dan ringkasan di akhir.
+2. [status-dan-rencana.md](status-dan-rencana.md) seluruhnya.
+3. [cara-kerja-realtime.md](cara-kerja-realtime.md) bagian 1 dan 13.
+4. [cara-kerja-playback.md](cara-kerja-playback.md) bagian 1, 4, dan ringkasan di akhir.
+5. [keputusan-desain.md](keputusan-desain.md) KD-12 dan KD-13: perilaku kendaraan saat sinyal hilang
+   dan di akhir data.
 
 ---
 
@@ -97,9 +107,12 @@ Istilah-istilah ini dipakai dengan arti yang **sama** di semua dokumen.
 | **Nomor kendaraan** (`v`) | urutan kendaraan di daftar (`GET /vehicles`), mulai 0 | indeks-data, bagian 4.1 |
 | **`offsets`** | daftar batas indeks titik milik setiap kendaraan di satu potongan | indeks-data, bagian 4.3 |
 | **`prev`** | titik terakhir setiap kendaraan **sebelum** potongan dimulai | indeks-data bagian 4.4, history-api bagian 3.3 |
+| **`next`** | titik pertama setiap kendaraan **pada atau sesudah** potongan berakhir | indeks-data bagian 4.4, history-api bagian 3.3 |
 | **Interpolasi** | menghitung posisi di antara dua titik GPS | cara-kerja-playback, bagian 4 |
 | **Kursor** | indeks hasil pencarian terakhir per kendaraan, supaya frame berikutnya tidak mencari dari nol | indeks-data, bagian 4.5 |
 | **FLH1** | format biner respons history dari backend | history-api, bagian 5 |
+| **KD-xx** | nomor keputusan desain, misalnya KD-12 = gapMs dimatikan | keputusan-desain |
+| **BUG-xx** | nomor bug yang sudah diketahui | status-dan-rencana, bagian 2 |
 
 ### Angka dan memori
 
