@@ -13,6 +13,9 @@ import { STATE, classifySegment, lerpAngle, seekIndex } from './interpolate.js'
 
 const RETRY_AFTER_MS = 2000
 
+// How far ahead (in chunks) sample() looks for a vehicle's next point.
+const MAX_CHUNKS_AHEAD = 16
+
 export class HistoryStore {
   constructor({
     source, // { vehicleCount, fetchChunk(start, end, signal) }
@@ -21,7 +24,7 @@ export class HistoryStore {
     chunkMs = 5 * 60 * 1000,
     budgetBytes = 256 * 1024 * 1024,
     maxConcurrent = 2,
-    gapMs = 30 * 1000,
+    gapMs = Infinity, // optional: longer than this between points = "no signal" (off by default)
     stopKmh = 1,
   }) {
     this.source = source
@@ -200,17 +203,20 @@ export class HistoryStore {
     // Point after t (possibly the first one of the next chunk).
     let d1 = null
     let i1 = -1
-    if (fromPrevChunk) {
-      // t is before this chunk's first point: the next point is d.ts[a] (if any).
-      if (b > a) { d1 = d; i1 = a }
-    } else if (i + 1 < b) {
+    let searchedTo = k // last chunk known to hold no next point
+    let waiting = false // the next point may be in a chunk that is not loaded yet
+    if (i + 1 < b) {
       d1 = d
       i1 = i + 1
-    } else if (k + 1 < this.chunkCount) {
-      const next = this._chunks.get(k + 1)
-      if (next) {
+    } else {
+      // Nothing more in this chunk. The next point may be several chunks ahead
+      // (long signal loss): look through the following chunks already loaded.
+      for (let kk = k + 1; kk < this.chunkCount && kk <= k + MAX_CHUNKS_AHEAD; kk++) {
+        const next = this._chunks.get(kk)
+        if (!next) { waiting = true; break }
         const na = next.data.offsets[v]
-        if (next.data.offsets[v + 1] > na) { d1 = next.data; i1 = na }
+        if (next.data.offsets[v + 1] > na) { d1 = next.data; i1 = na; break }
+        searchedTo = kk
       }
     }
 
@@ -224,12 +230,12 @@ export class HistoryStore {
     }
 
     if (!d1) {
-      // No following point: past the last point of the range, or not loaded / a gap.
-      if (k === this.chunkCount - 1 || t >= this.end) return hold(STATE.ENDED)
-      // Silent for longer than the gap threshold: a gap, whatever comes next.
+      // No following point in the range at all: the data has ended.
+      if (searchedTo === this.chunkCount - 1 || t >= this.end) return hold(STATE.ENDED)
+      // Silent for longer than the (optional) gap threshold.
       if (t - t0 > this.options.gapMs) return hold(STATE.GAP)
-      if (k + 1 < this.chunkCount && !this._chunks.has(k + 1)) return hold(STATE.MOVING) // waiting for data
-      return hold(STATE.GAP)
+      if (waiting) return hold(STATE.MOVING) // the next point's chunk is still loading
+      return hold(STATE.GAP) // no point within MAX_CHUNKS_AHEAD chunks
     }
 
     const t1 = d1.ts[i1]

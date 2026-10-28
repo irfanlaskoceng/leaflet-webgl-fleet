@@ -261,9 +261,9 @@ export function countPointsUpTo(pointTimes, time) {
 // Full-resolution route of ONE vehicle: every point in [start, end), no sampling
 // and no simplification, so the line shows exactly the data that was recorded
 // (and exactly the points the playback interpolates between). One segment per
-// pair of consecutive points; the line is broken at signal gaps (no point for more
-// than gapMs). Same output shape as buildRoutes(), with a single level.
-export function buildVehicleRoute(source, vehicle, { start, end, origin, gapMs = 30 * 1000 } = {}) {
+// pair of consecutive points, joined across signal loss (unless a finite gapMs
+// is given). Same output shape as buildRoutes(), with a single level.
+export function buildVehicleRoute(source, vehicle, { start, end, origin, gapMs = Infinity } = {}) {
   const startedAt = Date.now()
   const capacity = Math.ceil((end - start) / source.sampleMs) + 2
   const lat = new Float64Array(capacity)
@@ -275,9 +275,11 @@ export function buildVehicleRoute(source, vehicle, { start, end, origin, gapMs =
 
 // Same as buildVehicleRoute(), from a track already in hand (e.g. fetched from
 // a backend): lat/lng in degrees and ts in ms, ascending, `count` entries. A ts
-// of NaN marks a gap; gaps are also found from time (> gapMs between points).
+// of NaN marks a gap in the source. With a finite gapMs the line is broken at
+// those and wherever points are more than gapMs apart; by default (Infinity)
+// consecutive points are always joined.
 export function buildRouteFromTrack(vehicle, { lat, lng, ts, count }, {
-  start, end, origin, gapMs = 30 * 1000, startedAt = Date.now(),
+  start, end, origin, gapMs = Infinity, startedAt = Date.now(),
 } = {}) {
   const total = count
   const o = mercatorWorld(origin.lat, origin.lng, { wx: 0, wy: 0 })
@@ -292,6 +294,7 @@ export function buildRouteFromTrack(vehicle, { lat, lng, ts, count }, {
   let prevT = NaN // NaN: no previous point in the current run
   for (let i = 0; i < total; i++) {
     if (Number.isNaN(ts[i])) { // gap marker from the source
+      if (gapMs === Infinity) continue // gaps are not broken: join across
       if (!Number.isNaN(prevT)) gaps++
       prevT = NaN
       continue

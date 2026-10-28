@@ -254,11 +254,11 @@ Cara kerjanya:
 - **Pemuatan bertahap**: chunk di sekitar waktu playback dimuat lebih dulu, lookahead bertambah sesuai kecepatan,
   request yang tidak relevan setelah seek dibatalkan, dan anggaran memori (default 256 MB) dijaga dengan LRU.
 - **Interpolasi**: cursor per kendaraan (binary search hanya saat seek), heading lewat busur terpendek,
-  posisi dikunci saat kendaraan berhenti (tanpa getaran GPS), dan gap ditampilkan redup di posisi terakhir yang
-  diketahui, bukan ditebak sebagai garis lurus.
+  dan posisi dikunci saat kendaraan berhenti (tanpa getaran GPS). Saat sinyal hilang, kendaraan bergerak lurus
+  dari titik GPS terakhir ke titik berikutnya (dicari sampai beberapa chunk ke depan).
 - **Web Worker**: chunk dibangun/di-decode di worker, sehingga peta tidak tersendat saat data baru datang.
 
-Status kendaraan: `moving`, `stopped`, `gap` (redup), `ended` (redup), `hidden` (belum ada data), `loading`.
+Status kendaraan: `moving`, `stopped`, `ended` (normal, diam di titik GPS terakhir), `hidden` (belum ada data), `loading`.
 
 **Jumlah titik GPS per kendaraan.** Data sintetis berisi 1 titik GPS per detik, jadi rentang 1/2/6 jam berisi paling
 banyak 3.600/7.200/21.600 titik per kendaraan. Gap sinyal mengurangi ±8% (contoh 6 jam: 17.760–21.051, rata-rata
@@ -294,12 +294,11 @@ import { createHttpSource, fetchVehicles } from './playback/httpSource.js'
 const headers = () => ({ Authorization: `Bearer ${token}` })   // token lewat header, bukan URL
 const list = await fetchVehicles({ baseUrl: '/api', query: { fleet: 'jakarta-1' }, headers })
 const source = createHttpSource({ baseUrl: '/api', vehicleIds: list.map((v) => v.id), query: { fleet: 'jakarta-1' }, headers })
-const engine = new PlaybackEngine({ layer, source, vehicles: list, start, end, gapMs: 90 * 1000 })
+const engine = new PlaybackEngine({ layer, source, vehicles: list, start, end })
 ```
 
 - Respons divalidasi; data rusak ditolak dengan pesan error (chunk dicoba ulang), tidak membuat aplikasi crash.
 - Heading/kecepatan yang tidak dikirim perangkat (`0xFFFF`) dihitung dari gerakan antar-titik.
-- Atur `gapMs` 3–5× interval kirim perangkat (default 30 detik cocok untuk data 1–10 detik).
 - **Mencoba tanpa backend:** `npm run dev` menyediakan API tiruan di `/api` (`dev/mockHistoryApi.js`, data
   sintetis). Di panel playback pilih **Sumber data → HTTP /api (mock)**. API tiruan dan pilihan itu tidak
   ikut ke `npm run build`.
@@ -318,8 +317,8 @@ engine.clearVehicleRoute()
 - **Lewat / belum lewat** dihitung di shader dari waktu playback: bagian yang sudah dilewati solid, sisanya garis
   polos transparan, dengan penanda arah di setiap titik GPS. Karena titiknya sama persis dengan data playback, batasnya tepat di posisi kendaraan
   (terukur ±0,06 cm; dengan penyederhanaan 6 m sebelumnya bisa meleset hingga ±5,7 m).
-- **Gap sinyal** (jeda antar-titik GPS > `gapMs`, default 30 detik, sama dengan aturan playback) memutus garis, bukan
-  disambung lurus.
+- **Sinyal hilang:** garis disambung lurus dari titik GPS terakhir ke titik berikutnya, sama seperti gerak kendaraan
+  di playback.
 - **Ringan**: 2 jam data 1 Hz (±6.900 titik GPS) ≈ 240 KB GPU dan dibangun ±11 ms di Worker. Memilih kendaraan lain saat
   rute sebelumnya masih dibangun membuang hasil yang usang.
 - Pilihan rute di demo: **Kendaraan terpilih** (default) atau **Off**.
@@ -416,12 +415,12 @@ src/
     PlaybackEngine.js   master clock + history + render ke WebGLLayer
     clock.js            clock playback
     historyStore.js     chunk typed array, prefetch, cache, interpolasi
-    interpolate.js      binary search, interpolasi heading, gap/stop
+    interpolate.js      binary search, interpolasi heading, berhenti
     syntheticSource.js  data history sintetis (pengganti API backend)
     httpSource.js       sumber data dari API HTTP (backend asli)
     historyFormat.js    format biner FLH1: encode, decode + validasi, isi heading/kecepatan kosong
     workerSource.js, syntheticWorker.js   pembuatan chunk dan rute di Web Worker
-    routeBuilder.js     rute: data asli per kendaraan, gap, LOD, tile spasial
+    routeBuilder.js     rute: data asli per kendaraan, LOD, tile spasial
     routeSimplify.js    penyederhanaan rute sadar waktu (SED)
   sim/gpsJump.js        simulator GPS jump (demo)
   bench/benchmark.js    benchmark (dimuat hanya di mode dev)

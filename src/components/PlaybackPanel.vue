@@ -321,7 +321,7 @@ defineExpose({ engine: () => engine, vehicleInfo })
       <template v-if="routeStatus.stats">
         <div><dt>Titik GPS {{ selected?.id }}</dt><dd>{{ routeStatus.stats.points.toLocaleString('id-ID') }} dalam rentang</dd></div>
         <div><dt>Sudah dilewati</dt><dd>{{ diag.selectedPoints ? `${diag.selectedPoints.passed.toLocaleString('id-ID')} / ${diag.selectedPoints.total.toLocaleString('id-ID')}` : '—' }}</dd></div>
-        <div><dt>Segmen / putus (gap)</dt><dd>{{ routeStatus.stats.segments.toLocaleString('id-ID') }} / {{ routeStatus.stats.gaps }}</dd></div>
+        <div><dt>Segmen rute</dt><dd>{{ routeStatus.stats.segments.toLocaleString('id-ID') }}</dd></div>
         <div><dt>Memori GPU rute</dt><dd>{{ (routeStatus.stats.bytes / 1024).toFixed(0) }} KB</dd></div>
         <div><dt>Bangun rute</dt><dd>{{ routeStatus.stats.buildMs }} ms</dd></div>
       </template>

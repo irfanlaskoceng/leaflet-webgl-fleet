@@ -14,14 +14,14 @@ import { buildRoutes, buildVehicleRoute, countPointsUpTo } from './routeBuilder.
 const VISUAL = { NONE: 0, NORMAL: 1, GHOST: 2, HIDDEN: 3 }
 const COLORS = {
   [VISUAL.NORMAL]: [1, 1, 1, 1],
-  [VISUAL.GHOST]: [0.55, 0.6, 0.7, 0.55], // gap / ended: last known position, dimmed
+  [VISUAL.GHOST]: [0.55, 0.6, 0.7, 0.55], // gap: last known position, dimmed (position unknown since)
   [VISUAL.HIDDEN]: [1, 1, 1, 0],
 }
 const VISUAL_OF_STATE = {
   [STATE.MOVING]: VISUAL.NORMAL,
   [STATE.STOPPED]: VISUAL.NORMAL,
   [STATE.GAP]: VISUAL.GHOST,
-  [STATE.ENDED]: VISUAL.GHOST,
+  [STATE.ENDED]: VISUAL.NORMAL, // after the last point: shown as-is at that point
   [STATE.HIDDEN]: VISUAL.HIDDEN,
 }
 
@@ -34,7 +34,7 @@ export class PlaybackEngine {
     end,
     chunkMs = 5 * 60 * 1000,
     budgetBytes = 256 * 1024 * 1024,
-    gapMs = 30 * 1000,
+    gapMs = Infinity, // optional "no signal" threshold; off: always interpolate to the next point
     stopKmh = 1,
     lookaheadPlaybackMs = 30 * 1000, // history to have ready ahead, in playback time per 1× speed
     onFrame = null,
