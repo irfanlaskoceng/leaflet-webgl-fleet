@@ -4,6 +4,10 @@ Layer Leaflet untuk menampilkan **puluhan ribu kendaraan realtime** dengan WebGL
 label teks, klik/popup, follow, dan update parsial yang efisien. Ditulis dengan WebGL 2 native (tanpa PixiJS atau
 `leaflet-webgl-markers`), dengan demo Vue 3.
 
+> **Dokumentasi mendalam** (cara kerja realtime dan playback, dasar typed array, koordinat dan WebGL, indeks data,
+> API history) ada di folder `docs/`. Mulailah dari **[docs/README.md](docs/README.md)**, yang menjelaskan urutan baca dan jalur singkat
+> untuk developer frontend, backend, dan non-teknis.
+
 ## Fitur
 
 - **Rendering cepat**: instanced rendering, proyeksi di GPU (pan tanpa upload ulang), dan hanya kendaraan yang berubah
@@ -223,7 +227,8 @@ menjalankan skenario deterministik untuk 10 ribu, 50 ribu, dan 100 ribu kendaraa
 
 Prinsip utamanya: posisi diproyeksikan di GPU, setiap kendaraan punya slot tetap (dengan cadangan untuk kendaraan
 yang masuk area), data dinamis (posisi/heading) dipisah dari data statis (ukuran/warna), dan label dirender sekali ke
-atlas lalu dipakai ulang.
+atlas lalu dipakai ulang. Penjelasan bertahapnya ada di [docs/cara-kerja-realtime.md](docs/cara-kerja-realtime.md),
+dan dasar koordinat serta WebGL-nya di [docs/dasar-koordinat-dan-webgl.md](docs/dasar-koordinat-dan-webgl.md).
 
 ## Playback history (prototipe)
 
@@ -256,7 +261,10 @@ Cara kerjanya:
 - **Interpolasi**: cursor per kendaraan (binary search hanya saat seek), heading lewat busur terpendek,
   dan posisi dikunci saat kendaraan berhenti (tanpa getaran GPS). Saat sinyal hilang, kendaraan bergerak lurus
   dari titik GPS terakhir ke titik berikutnya (dicari sampai beberapa chunk ke depan).
-- **Web Worker**: chunk dibangun/di-decode di worker, sehingga peta tidak tersendat saat data baru datang.
+- **Web Worker**: chunk sintetis dibangun di worker, sehingga peta tidak tersendat saat data baru datang. Respons
+  HTTP (FLH1) cukup di-decode di main thread karena hanya memasang view ke byte respons, tanpa parsing.
+
+Penjelasan bertahap dengan contoh angka ada di [docs/cara-kerja-playback.md](docs/cara-kerja-playback.md).
 
 Status kendaraan: `moving`, `stopped`, `ended` (normal, diam di titik GPS terakhir), `hidden` (belum ada data), `loading`.
 
@@ -287,6 +295,10 @@ tidak ada lagi main thread yang terblokir.
 
 `createHttpSource()` mengambil history dari API HTTP dengan format biner FLH1. Kontrak lengkapnya
 (endpoint, format, aturan data) untuk tim backend ada di **[docs/history-api.md](docs/history-api.md)**.
+Cara aplikasi menemukan data milik setiap kendaraan (id, nomor kendaraan, `offsets`, slot GPU)
+dijelaskan dengan contoh di **[docs/indeks-data.md](docs/indeks-data.md)**. Dasar-dasarnya
+(byte, typed array, presisi angka, `ArrayBuffer`, endianness) ada di
+**[docs/dasar-typed-array.md](docs/dasar-typed-array.md)**.
 
 ```js
 import { createHttpSource, fetchVehicles } from './playback/httpSource.js'
@@ -425,7 +437,13 @@ src/
   sim/gpsJump.js        simulator GPS jump (demo)
   bench/benchmark.js    benchmark (dimuat hanya di mode dev)
 dev/mockHistoryApi.js   API history tiruan untuk `npm run dev` (tidak ikut build)
-docs/history-api.md     kontrak API history untuk tim backend
+docs/README.md          panduan membaca: urutan dokumen, jalur per peran, glosarium
+docs/cara-kerja-realtime.md        gambaran besar realtime (1)
+docs/cara-kerja-playback.md        gambaran besar playback (2)
+docs/dasar-typed-array.md          dasar byte, typed array, dan presisi angka (3)
+docs/dasar-koordinat-dan-webgl.md  dasar koordinat peta, proyeksi, dan WebGL (4)
+docs/indeks-data.md                cara data setiap kendaraan diindeks, realtime dan playback (5)
+docs/history-api.md                kontrak API history untuk tim backend (6)
 tests/                  unit test Vitest
 ```
 

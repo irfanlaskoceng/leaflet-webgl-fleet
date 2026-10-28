@@ -1,5 +1,8 @@
 # Kontrak API history playback
 
+> Urutan baca **6 dari 6**. Panduan lengkap ada di [docs/README.md](README.md). Developer backend
+> cukup membaca jalur singkat untuk backend di panduan itu.
+
 Dokumen ini untuk **tim backend**. Isinya: endpoint apa saja yang harus dibuat, data apa
 yang dikirim, dan bentuk datanya, supaya fitur playback (memutar ulang perjalanan
 kendaraan) dan rute kendaraan di frontend memakai data GPS asli.
@@ -575,3 +578,9 @@ Kirim tetap dalam UTC (ms Unix). Frontend yang mengubahnya ke WIB untuk ditampil
 Tidak apa-apa selama respons `/history` untuk sesi itu tetap memakai daftar yang sama.
 Kendaraan baru muncul setelah user membuka ulang playback (frontend memanggil
 `/vehicles` lagi).
+
+---
+
+| ← Sebelumnya | Kembali → |
+| --- | --- |
+| [5. Indeks data](indeks-data.md) | [Panduan membaca](README.md) |
